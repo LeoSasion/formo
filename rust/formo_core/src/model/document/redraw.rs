@@ -40,6 +40,7 @@ pub enum ProfileValue {
         angle: f64,
     },
     ScaleReference { material: String, factors: [f64; 2] },
+    ScaleReferences { materials: Vec<String>, factors: [f64; 3] },
     /// Replacement factors in the original scale command's local frame.
     Scale {
         id: String,
@@ -71,7 +72,7 @@ pub enum ProfileValue {
 
 #[derive(Clone)]
 pub(super) enum Drawing {
-    ScaleReference { material: String, anchor: [f64; 2], factors: [f64; 2] },
+    ScaleReferences { materials: Vec<String>, anchor: [f64; 3], factors: [f64; 3] },
     Terrain(std::sync::Arc<formo_api::TerrainEdit>),
     Scale {
         id: String,
@@ -224,7 +225,10 @@ pub(super) fn original(request: &Request) -> Option<Box<Drawing>> {
                         | formo_api::TerrainEdit::PointsWithRim { .. }
                 ) => Drawing::Terrain(std::sync::Arc::new(edit.clone())),
         Step::ScaleReferenceImage { ref material, anchor, factors } if request.steps.len() == 1 =>
-            Drawing::ScaleReference { material: material.clone(), anchor, factors },
+            Drawing::ScaleReferences { materials: vec![material.clone()],
+                anchor: [anchor[0], anchor[1], 0.], factors: [factors[0], factors[1], 1.] },
+        Step::ScaleReferenceImages { ref materials, anchor, factors } if request.steps.len() == 1 =>
+            Drawing::ScaleReferences { materials: materials.clone(), anchor, factors },
         Step::Scale {
             target: formo_api::Target::Id { ref id },
             anchor,
@@ -755,20 +759,26 @@ impl Document {
         drawing: &mut Drawing,
         previous: std::sync::Arc<Changes>,
     ) -> Result<Reply> {
-        if let Drawing::ScaleReference { material, anchor, factors } = drawing {
-            let ProfileValue::ScaleReference { material: selected, factors: next } = value else {
-                return Err(conflict());
+        if let Drawing::ScaleReferences { materials, anchor, factors } = drawing {
+            let (selected, next) = match value {
+                ProfileValue::ScaleReference { material, factors: [x,y] } => (vec![material], [x,y,1.]),
+                ProfileValue::ScaleReferences { materials, factors } if materials.len() >= 2 => (materials, factors),
+                _ => return Err(conflict()),
             };
             if family.is_some() || !path.is_empty() || !previous.reference_images_changed
-                || *material != selected || *factors == next
+                || *materials != selected || *factors == next
             {
                 return Err(conflict());
             }
             let mut request = Request::new(Action::Apply);
             request.unit = Unit::M;
             request.base = Some(base.to_owned());
-            request.steps.push(Step::ScaleReferenceImage {
-                material: selected, anchor: *anchor, factors: next,
+            request.steps.push(if let [material] = selected.as_slice() {
+                Step::ScaleReferenceImage {
+                    material: material.clone(), anchor: [anchor[0], anchor[1]], factors: [next[0], next[1]],
+                }
+            } else {
+                Step::ScaleReferenceImages { materials: selected, anchor: *anchor, factors: next }
             });
             *factors = next;
             return self.on_original(|doc| Ok(doc.dispatch_gesture(request, Some(&previous))));
@@ -907,7 +917,7 @@ impl Document {
                     }
                 }
             }
-            Drawing::ScaleReference { .. } | Drawing::Motion(_) => unreachable!("motion replay handled above"),
+            Drawing::ScaleReferences { .. } | Drawing::Motion(_) => unreachable!("motion replay handled above"),
             Drawing::BoundEdit {
                 handle, original, ..
             } => {

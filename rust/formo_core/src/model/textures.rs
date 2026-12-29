@@ -72,6 +72,16 @@ impl Tile {
         })
     }
 
+    pub(super) fn independent_tile(&self) -> Self {
+        Self {
+            pixels: self.pixels,
+            metres: self.metres,
+            rgba: self.rgba.clone(),
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            alpha: self.alpha,
+        }
+    }
+
     pub(super) fn faded(&self, percent: u8) -> Result<Self> {
         let mut bytes = self.rgba.to_vec();
         for alpha in bytes.iter_mut().skip(3).step_by(4) {
@@ -114,6 +124,61 @@ pub struct Reference {
 fn opaque() -> u8 { 100 }
 fn is_opaque(value: &u8) -> bool { *value == opaque() }
 
+/// Shared world-aligned scale cage. Single pictures keep their own local grips.
+#[derive(Clone, Copy)]
+pub struct ReferenceBox {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl ReferenceBox {
+    pub fn from_images<'a>(images: impl IntoIterator<Item = &'a Reference>) -> Option<Self> {
+        let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        let mut count = 0;
+        for image in images {
+            for point in image.plane_points() {
+                crate::include_position(&mut bounds, point);
+            }
+            count += 1;
+        }
+        (count >= 2).then_some(Self { min: bounds[0], max: bounds[1] })
+    }
+
+    pub fn spans(self) -> [f64; 3] {
+        std::array::from_fn(|i| self.max[i] - self.min[i])
+    }
+
+    pub fn pivot(self, anchor: [f64; 3]) -> [f64; 3] {
+        let spans = self.spans();
+        std::array::from_fn(|i| self.min[i] + spans[i] * anchor[i])
+    }
+
+    pub fn scaled(self, image: &Reference, anchor: [f64; 3], factors: [f64; 3]) -> Result<Reference> {
+        if !anchor.iter().all(|v| (0.0..=1.).contains(v))
+            || !factors.iter().all(|v| v.is_finite() && *v != 0.)
+        {
+            return fail("scale", "Use a fixed point in the picture box and nonzero factors.");
+        }
+        let pivot = self.pivot(anchor);
+        let point = |p: [f64; 3]| std::array::from_fn(|i| p[i] + (p[i] - pivot[i]) * (factors[i] - 1.));
+        let vector = |v: [f64; 3]| std::array::from_fn(|i| v[i] * factors[i]);
+        let mut next = image.clone();
+        next.origin = point(image.origin);
+        next.u = vector(image.u);
+        next.v = vector(image.v);
+        if !next.valid(next.size()) || !next.precise_corners() {
+            return fail("precision", "Check picture size and precision. Use uniform scaling to avoid shear.");
+        }
+        for (old, new) in image.plane_points().into_iter().zip(next.corners()) {
+            let target = point(old);
+            if (0..3).any(|i| (f64::from(new[i]) - target[i]).abs() >= 0.00005) {
+                return fail("precision", "A scaled image corner loses precision.");
+            }
+        }
+        Ok(next)
+    }
+}
+
 impl Reference {
     pub(super) const MAX_COUNT: usize = 256;
 
@@ -136,13 +201,24 @@ impl Reference {
         (resized.valid(wanted) && resized.precise_corners()).then_some(resized)
     }
 
-    fn plane_points(&self) -> [[f64; 3]; 4] {
+    pub fn placed(&self, place: &formo_api::Placement) -> Result<Self> {
+        let mut image = self.clone();
+        image.origin = place.transform_point(self.origin);
+        image.u = place.frame.apply(self.u);
+        image.v = place.frame.apply(self.v);
+        if !image.valid(image.size()) || !image.precise_corners() {
+            return fail("precision", "This placement would distort the picture.");
+        }
+        Ok(image)
+    }
+
+    pub(super) fn plane_points(&self) -> [[f64; 3]; 4] {
         use sculta_core::math::Vec3 as V;
         let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
         [o, o + u, o + u + v, o + v].map(|p| p.to_array())
     }
 
-    fn precise_corners(&self) -> bool {
+    pub(super) fn precise_corners(&self) -> bool {
         self.plane_points().into_iter().all(|p| {
             super::geometry::precise_point(p, "Image corner loses precision.").is_ok()
         })
@@ -269,6 +345,46 @@ impl Reference {
             let error = stored - axis;
             error.dot(error) <= 1e-8 * axis.dot(axis)
         })
+    }
+
+    /// Anchor the mesh at the reference origin. Reuse the tracing plane's
+    /// signed axes on both sides, including after a reflection or free resize.
+    pub(super) fn textured_face(&self, material: &str) -> Result<super::Mesh> {
+        let mut local = self.clone();
+        local.origin = [0.; 3];
+        let points = local.plane_points();
+        for p in points {
+            if !(0..3).all(|i| super::geometry::placement_fits(self.origin[i], p[i])) {
+                return fail("precision", "The image corners lose precision in this group.");
+            }
+        }
+        let mut mesh = super::Mesh::explicit(formo_api::MeshTopology {
+            points: points.to_vec(),
+            faces: vec![vec![vec![0, 1, 2, 3]]],
+            ..Default::default()
+        }, 1., &mut Vec::new())?;
+        let mut attrs = formo_api::MeshAttributes::default();
+        let uv = local.sample().uv;
+        let wire = mesh.wire();
+        validate(&wire.points, &wire.faces[0], uv)?;
+        for (&i, [s, t]) in wire.faces[0].iter().zip([[0.,0.],[1.,0.],[1.,1.],[0.,1.]]) {
+            let [x,y,z] = wire.points[i];
+            let [a,b,c,d,e,f,g,h] = uv;
+            if (a*x+b*y+c*z+d-s).abs().max((e*x+f*y+g*z+h-t).abs()) > 1e-6 {
+                return fail("precision", "Texture alignment would change at file precision.");
+            }
+        }
+        drop(wire);
+        attrs.faces.push(formo_api::FaceAttributes {
+            face: 0,
+            material: Some(material.into()),
+            back_material: Some(material.into()),
+            texture: Some(map(uv)),
+            back_texture: Some(map(uv)),
+            ..Default::default()
+        });
+        mesh.set_attributes(attrs);
+        Ok(mesh)
     }
 
     pub fn sample(&self) -> Sample {

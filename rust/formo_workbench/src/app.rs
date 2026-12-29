@@ -2226,12 +2226,15 @@ impl Workbench {
     fn finish_gesture(&mut self, line_closed: bool) {
         if let Some(gesture) = self.pending_gesture.take() {
             #[cfg(not(target_arch = "wasm32"))]
-            if let Gesture::ReferenceUnlocked(material) = &gesture
-                && self.tool == Tool::Select && !self.selected_while_busy
-                && let Some((_, row)) = self.viewport.visible_reference(material)
-                && !row.locked
+            if self.tool == Tool::Select && !self.selected_while_busy
+                && matches!(gesture, Gesture::ReferenceUnlocked(_) | Gesture::PictureReleased(_))
             {
-                self.select_reference(&row.clone(), egui::Modifiers::NONE);
+                let rows: Vec<_> = self.viewport.loose_images().filter(|row| !row.locked && match &gesture {
+                    Gesture::ReferenceUnlocked(material) => &row.material == material,
+                    Gesture::PictureReleased(previous) => !previous.contains(&row.material),
+                    _ => false,
+                }).cloned().collect();
+                if !rows.is_empty() { self.select_references(&rows, egui::Modifiers::NONE); }
                 self.gesture = Gesture::Idle;
                 return;
             }
@@ -2322,7 +2325,9 @@ impl Workbench {
         self.stop_tracing();
         self.north.cancel();
         #[cfg(not(target_arch = "wasm32"))]
-        let keep = matches!(tool, Tool::Move | Tool::Select | Tool::Rotate | Tool::Scale).then(|| self.current_reference().cloned()).flatten();
+        let keep = if matches!(tool, Tool::Move | Tool::Select | Tool::Rotate | Tool::Scale) {
+            self.reference_selection().to_vec()
+        } else { Vec::new() };
         self.reference_image = Default::default();
         #[cfg(not(target_arch = "wasm32"))]
         { self.reference_image.selected = keep; }
@@ -2446,6 +2451,11 @@ impl Workbench {
     }
 
     fn can_enter_native(&self, id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.viewport.contains_picture(id)
+            && !self.outliner_groups.iter().any(|g| g.parent.as_deref() == Some(id)) {
+            return false;
+        }
         self.objects
             .iter()
             .any(|o| o.id == id && o.editable && !o.hidden && !o.locked)
@@ -2528,7 +2538,7 @@ impl Workbench {
 
     fn begin_selection_change(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        { self.reference_image.selected = None; }
+        { self.reference_image.selected.clear(); }
         #[cfg(not(target_arch = "wasm32"))]
         self.end_terrain_build();
         if matches!(self.tool, Tool::Scale | Tool::Move | Tool::Rotate) {
@@ -3896,8 +3906,8 @@ impl Workbench {
                     return None;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.current_reference().is_some() && matches!(self.gesture, Gesture::Idle) {
-                    self.reference_image.selected = None;
+                if !self.reference_selection().is_empty() && matches!(self.gesture, Gesture::Idle) {
+                    self.reference_image.selected.clear();
                     return None;
                 }
                 if self.reference_image.active() {

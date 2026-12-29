@@ -17829,7 +17829,11 @@ fn native_reference_image_opacity_select_cancel_sample_and_reopen() {
     assert!(t.app.current_reference().is_none() && t.app.part_selection.is_some());
     t.click(2.25, 0.25);
     assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
-    assert!(t.app.part_selection.is_none() && !t.app.enabled(Action::Delete, &t.ctx));
+    assert!(t.app.part_selection.is_none() && t.app.enabled(Action::Delete, &t.ctx));
+    t.key(Key::Delete);
+    assert!(matches!(t.app.dialog, Some(actions::Dialog::ReviewReference(_, reference_image::Decision::Delete))));
+    t.dialog_key(Key::Escape,None);
+    assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
     t.key(Key::Escape);
     assert!(t.app.current_reference().is_none());
     let placed = t.saved_scene();
@@ -17966,6 +17970,646 @@ fn native_reference_image_typed_size_same_name_and_shift_release() {
     assert_eq!(rows[1]["v"][1], 1.);
     t.reopen();
     assert_eq!(t.saved_scene(), scene);
+}
+
+#[test]
+fn native_reference_image_delete_reviews_exact_placement_and_preserves_tracing() {
+    let mut t = reference_move_fixture();
+    let at = [2.25,0.25,0.];
+    let original = t.saved_scene();
+    t.click(2.25,0.25);
+    t.key(Key::Delete);
+    assert!(matches!(t.app.dialog,Some(actions::Dialog::ReviewReference(_,reference_image::Decision::Delete))));
+    t.dialog_input(Key::Enter,None);
+    assert!(t.app.dialog.is_some());
+    t.dialog_key(Key::Escape,None);
+    assert!(t.app.current_reference().is_some());
+    assert_eq!(t.saved_scene(),original);
+    t.key(Key::M);
+    t.click(2.25,0.25);
+    assert!(!t.app.enabled(Action::Delete,&t.ctx));
+    t.key(Key::Escape);
+    t.key(Key::Space);
+    t.context_item(at,"Delete image…");
+    t.modal_button("Confirm deletion");
+    t.step(vec![]);
+    assert!(t.app.current_reference().is_none());
+    let mut expected = original.clone();
+    expected.as_object_mut().unwrap().remove("reference_images");
+    assert_eq!(t.saved_scene(),expected);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),original);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),expected);
+}
+
+#[test]
+fn native_reference_image_locked_removal_names_the_image_and_rechecks_the_binding() {
+    let mut t = reference_move_fixture();
+    let exposed = [2.25,0.25,0.];
+    let covered = [1.75,0.25,0.];
+    t.context_item(exposed,"Lock image");
+    t.step(vec![]);
+    let locked = t.saved_scene();
+    let label = "Unlock and delete image… · Survey";
+    t.context_item(covered,label);
+    assert!(t.app.part_selection.is_some());
+    let stale = t.app.dialog.take();
+    assert!(matches!(stale, Some(actions::Dialog::ReviewReference(_,reference_image::Decision::UnlockAndDelete))));
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.app.dialog = stale;
+    t.dialog_input(Key::Enter,None);
+    assert!(t.app.dialog.is_none());
+    assert_eq!(t.saved_scene(),locked);
+    t.context_item(covered,label);
+    t.modal_button("Cancel");
+    assert_eq!(t.saved_scene(),locked);
+    t.context_item(covered,label);
+    let selected = t.app.part_selection.clone().unwrap();
+    t.modal_button("Unlock and delete");
+    t.step(vec![]);
+    assert!(t.app.part_selection.as_ref().is_some_and(|p| p.id == selected.id && p.faces == selected.faces));
+    let mut expected = locked.clone();
+    expected.as_object_mut().unwrap().remove("reference_images");
+    assert_eq!(t.saved_scene(),expected);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),locked);
+}
+
+#[test]
+fn native_reference_image_eraser_targets_traced_edges_only() {
+    let mut t = reference_move_fixture();
+    let original = t.saved_scene();
+    t.key(Key::E);
+    t.click(2.25,0.25);
+    assert!(t.app.dialog.is_none());
+    t.click(2.,0.25);
+    assert!(matches!(t.app.dialog,Some(actions::Dialog::Remove(_))));
+    t.dialog_key(Key::Escape,None);
+    assert_eq!(t.saved_scene(),original);
+}
+
+#[test]
+fn native_reference_image_trace_edge_wins_over_loose_picture_for_select_and_move() {
+    for direct in [false, true] {
+        let mut t = InputTest::drawing(json!([{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[3,0,0],[1.5,0,0],[1.5,1,0]],
+            "edges":[[0,2],[2,1],[2,3]],"faces":[]
+        }}]));
+        t.app.test_reference_image(&Workbench::test_stripe_png(), "Survey.png");
+        t.step(vec![]);
+        t.click(1.,0.25);
+        t.click(2.,0.75);
+        t.step(vec![]);
+        t.view(crate::viewport::CubeFace::Top);
+        let before = t.saved_scene();
+        assert_eq!(before["reference_images"].as_array().unwrap().len(),1);
+        if direct { t.key(Key::M); }
+        t.click(1.5,0.5);
+        assert!(t.app.reference_selection().is_empty(), "direct move = {direct}");
+        if direct {
+            assert!(matches!(&t.app.gesture, Gesture::MoveLinked { grip, .. } if grip.kind == "edge"));
+        } else {
+            assert_eq!(t.app.part_selection.as_ref().unwrap().grip.kind,"edge");
+        }
+        t.key(Key::Escape);
+        assert_eq!(t.saved_scene(), before);
+        t.key(Key::Space);
+        t.click(1.75,0.5);
+        t.key(Key::M);
+        t.click(1.75,0.5);
+        t.enter("<0;0;250mm>");
+        t.step(vec![]);
+        t.key(Key::Space);
+        t.key(Key::Escape);
+        t.click(1.5,0.5);
+        assert!(t.app.current_reference().is_some(), "an edge behind the picture stays behind it");
+    }
+}
+
+fn reference_set_fixture() -> InputTest {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[3,0.5]}]));
+    for (name, x) in [("West",0.), ("East",1.25), ("Fixed",2.5)] {
+        let req = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m",
+            "steps":[{"op":"place_reference_image","name":name,"origin":[x,0.75,0],
+                "u":[1,0,0],"v":[0,0.5,0],
+                "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAA/wAA//8="}}]})).unwrap();
+        t.app.submit_native(&t.ctx,req,crate::api::Update::Edited {select_result:false,line:false});
+        t.step(vec![]);
+    }
+    let req = serde_json::from_value(json!({"version":1,"action":"apply",
+        "steps":[{"op":"set_reference_lock","material":"Fixed","locked":true}]})).unwrap();
+    t.app.submit_native(&t.ctx,req,crate::api::Update::Edited {select_result:false,line:false});
+    t.step(vec![]);
+    t.app.viewport.fit();
+    t.step(vec![]);
+    t
+}
+
+#[test]
+fn native_reference_image_multi_modifiers_boxes_and_command_scope() {
+    let mut t = reference_set_fixture();
+    let before = t.saved_scene();
+    let names = |t: &InputTest| t.app.reference_selection().iter().map(|p| p.material.clone()).collect::<Vec<_>>();
+    t.click(0.5,1.);
+    t.modified(1.75,1.,Modifiers::CTRL);
+    assert_eq!(names(&t), ["West","East"]);
+    t.modified(1.75,1.,Modifiers::CTRL);
+    t.modified(3.,1.,Modifiers::CTRL);
+    t.modified(1.,0.25,Modifiers::CTRL);
+    assert_eq!(names(&t), ["West","East"]);
+    assert!(t.app.part_selection.is_none() && t.app.selected.is_empty());
+    assert!(t.app.enabled(Action::Delete, &t.ctx));
+    t.key(Key::Delete);
+    assert!(matches!(&t.app.dialog,Some(actions::Dialog::ReviewReference(rows,reference_image::Decision::Delete)) if rows.len()==2));
+    t.dialog_key(Key::Escape,None);
+    assert_eq!(t.saved_scene(),before);
+    t.modified(0.5,1.,Modifiers::SHIFT);
+    assert_eq!(names(&t), ["East"]);
+    t.modified(0.5,1.,Modifiers::SHIFT);
+    t.modified(1.75,1.,Modifiers::SHIFT | Modifiers::CTRL);
+    assert_eq!(names(&t), ["West"]);
+    t.modified(1.75,1.,Modifiers::SHIFT | Modifiers::CTRL);
+    assert_eq!(names(&t), ["West"]);
+    t.key(Key::Escape);
+    assert!(names(&t).is_empty());
+    let drag = |t: &mut InputTest, a, b, mods| {
+        let [start,end] = [a,b].map(|p| t.app.viewport.replay_position(p).unwrap());
+        t.modified_block(start,end,mods);
+    };
+    drag(&mut t, [-0.05,0.65,0.], [1.8,1.35,0.], Modifiers::NONE);
+    assert_eq!(names(&t), ["West"]);
+    drag(&mut t, [3.1,1.1,0.], [0.95,0.9,0.], Modifiers::NONE);
+    assert_eq!(names(&t), ["West","East"]);
+    drag(&mut t, [0.8,1.1,0.], [0.4,0.9,0.], Modifiers::SHIFT | Modifiers::CTRL);
+    assert_eq!(names(&t), ["East"]);
+    t.click(1.1,0.6);
+    assert!(names(&t).is_empty());
+    assert_eq!(t.saved_scene(),before);
+}
+
+#[test]
+fn native_reference_image_multi_lock_keeps_previously_locked_picture_independent() {
+    let mut t = reference_set_fixture();
+    let before = t.saved_scene();
+    t.click(0.5,1.);
+    t.modified(1.75,1.,Modifiers::CTRL);
+    t.context_item([0.5,1.,0.],"Lock images");
+    t.step(vec![]);
+    let mut expected = before.clone();
+    for i in [0,1] { expected["reference_images"][i]["locked"] = json!(true); }
+    assert_eq!(t.saved_scene(),expected);
+    assert!(t.app.reference_selection().is_empty());
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),expected);
+    t.view(crate::viewport::CubeFace::Top);
+    t.click(1.75,1.);
+    assert!(t.app.reference_selection().is_empty());
+    t.context_item([0.5,1.,0.],"Unlock image · West");
+    t.step(vec![]);
+    expected["reference_images"][0] = before["reference_images"][0].clone();
+    assert_eq!(t.saved_scene(),expected);
+    assert!(t.app.enabled(Action::Explode,&t.ctx));
+    t.app.run(&t.ctx,Action::Explode);
+    assert!(matches!(&t.app.dialog,Some(actions::Dialog::ReviewReference(rows,reference_image::Decision::Explode)) if rows.len()==1));
+    t.dialog_key(Key::Escape,None);
+    assert_eq!(t.saved_scene(),expected);
+}
+
+#[test]
+fn native_reference_image_multi_review_exact_names_and_selection_before_confirming() {
+    for explode in [false,true] {
+        let mut t = reference_set_fixture();
+        let before = t.saved_scene();
+        let at = [0.5,1.,0.];
+        let label = if explode { "Explode Images…" } else { "Delete images…" };
+        t.click(1.75,1.);
+        t.modified(0.5,1.,Modifiers::CTRL);
+        t.context_item(at,label);
+        t.dialog_input(Key::Enter,None);
+        let stale = t.app.dialog.take();
+        let Some(actions::Dialog::ReviewReference(ref images,_)) = stale else { panic!("expected review") };
+        assert_eq!(images.iter().map(|p| p.material.as_str()).collect::<Vec<_>>(),["East","West"]);
+        t.modified(0.5,1.,Modifiers::SHIFT);
+        assert_eq!(t.app.reference_selection().len(),1);
+        t.app.dialog = stale;
+        t.dialog_key(Key::Enter,None);
+        assert_eq!(t.saved_scene(),before);
+        t.modified(0.5,1.,Modifiers::CTRL);
+        t.context_item(at,label);
+        t.modal_button("Cancel");
+        assert_eq!(t.saved_scene(),before);
+        assert_eq!(t.app.reference_selection().len(),2);
+        if explode {
+            t.context_item(at,label);
+            t.modal_button("Explode");
+        } else {
+            t.key(Key::Delete);
+            t.modal_button("Confirm deletion");
+        }
+        t.step(vec![]);
+        let after = t.saved_scene();
+        assert!(t.app.reference_selection().is_empty(),"{:?}",t.app.error);
+        assert_eq!(after["reference_images"],json!([before["reference_images"][2]]));
+        assert_eq!(after["material_images"],before["material_images"]);
+        assert_eq!(after["groups"][0],before["groups"][0]);
+        assert_eq!(after["protos"][0],before["protos"][0]);
+        if explode {
+            assert_eq!(after["groups"][1]["name"],"West");
+            assert_eq!(after["groups"][2]["name"],"East");
+            assert_eq!(t.app.selected.len(),2);
+            for i in [1usize,2] {
+                assert!(t.app.selected.iter().any(|id|id==after["groups"][i]["uid"].as_str().unwrap()));
+            }
+        } else {
+            assert!(t.app.selected.is_empty());
+            assert_eq!(after["groups"],before["groups"]);
+        }
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),before);
+        t.app.run(&t.ctx,Action::Redo);
+        t.step(vec![]);
+        t.reopen();
+        assert_eq!(t.saved_scene(),after);
+    }
+}
+
+#[test]
+fn native_reference_image_multi_rotate_around_one_axis_and_reopen() {
+    let mut t = reference_set_fixture();
+    let before = t.saved_scene();
+    t.click(0.5,1.);
+    t.modified(1.75,1.,Modifiers::CTRL);
+    t.key(Key::Q);
+    assert!(t.app.tool == Tool::Rotate);
+    for cancel in [true,false] {
+        t.key(Key::ArrowUp);
+        t.click(1.5,0.5);
+        t.click(2.,0.5);
+        assert!(matches!(&t.app.gesture, Gesture::Rotate {center,arm:Some(_),..}
+            if center.position == [1.5,0.5,0.]));
+        if cancel {
+            t.hover([1.,1.,0.]);
+            assert_eq!(t.saved_scene(),before);
+            t.key(Key::Escape);
+            assert_eq!(t.app.reference_selection().len(),2);
+        } else {
+            t.enter("+90°");
+        }
+    }
+    t.step(vec![]);
+    let mut expected = before.clone();
+    for (i,y) in [(0usize,-1.),(1,0.25)] {
+        let row = &mut expected["reference_images"][i];
+        row["origin"] = json!([1.25,y,0.]);
+        row["u"] = json!([0.,1.,0.]);
+        row["v"] = json!([-0.5,0.,0.]);
+    }
+    assert_eq!(t.saved_scene(),expected);
+    assert_eq!(t.app.reference_selection().len(),2);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),expected);
+}
+
+#[test]
+fn native_reference_image_multi_scale_box_retype_mirror_and_drag() {
+    for drag in [false,true] {
+        let mut t = reference_set_fixture();
+        let before = t.saved_scene();
+        t.click(0.5,1.);
+        t.modified(1.75,1.,Modifiers::CTRL);
+        t.key(Key::S);
+        assert!(t.app.tool == Tool::Scale);
+        t.click(2.25,1.);
+        assert!(matches!(t.app.gesture,Gesture::Scale { image: Some(_), .. }));
+        t.hover([1.125,1.,0.]);
+        t.key(Key::Escape);
+        assert_eq!(t.saved_scene(),before);
+        if drag {
+            let [a,b] = [[2.25,1.,0.],[1.125,1.,0.]].map(|p|t.app.viewport.replay_position(p).unwrap());
+            t.block_drag(a,b);
+            t.step(vec![]);
+            let rows = &t.saved_scene()["reference_images"];
+            for (i,x) in [(0usize,0.),(1,0.625)] {
+                assert!((rows[i]["origin"][0].as_f64().unwrap()-x).abs()<1e-5);
+                assert!((rows[i]["u"][0].as_f64().unwrap()-0.5).abs()<1e-5);
+            }
+            assert_eq!(rows[2],before["reference_images"][2]);
+        } else {
+            t.click(2.25,1.);
+            crate::CONTROL_PRESS.set(true);
+            t.step(vec![]);
+            for (text,factor) in [("2",2.),("1125mm",0.5),("-1",-1.)] {
+                t.enter(text);
+                t.step(vec![]);
+                assert!(t.app.last_scale_grip().is_some(),"{text}");
+                let mut expected = before.clone();
+                for (i,x) in [(0usize,0.),(1,1.25)] {
+                    let row = &mut expected["reference_images"][i];
+                    row["origin"][0] = json!(1.125+(x-1.125)*factor);
+                    row["u"][0] = json!(factor);
+                }
+                assert_eq!(t.saved_scene(),expected);
+            }
+        }
+        let after = t.saved_scene();
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),before);
+        t.app.run(&t.ctx,Action::Redo);
+        t.step(vec![]);
+        t.reopen();
+        assert_eq!(t.saved_scene(),after);
+    }
+}
+
+#[test]
+fn native_reference_image_multi_move_drag_cancel_history_and_reopen() {
+    for drag in [false, true] {
+        let mut t = reference_set_fixture();
+        let before = t.saved_scene();
+        t.click(0.5,1.);
+        t.modified(1.75,1.,Modifiers::CTRL);
+        t.key(Key::M);
+        assert_eq!(t.app.reference_selection().len(),2);
+        t.click(1.75,1.);
+        t.hover([1.75,1.25,0.]);
+        assert!(matches!(t.app.gesture,Gesture::MoveReference { .. }));
+        assert_eq!(t.saved_scene(),before);
+        t.key(Key::Escape);
+        assert_eq!(t.saved_scene(),before);
+        assert_eq!(t.app.reference_selection().len(),2);
+        if drag {
+            let [a,b] = [[1.75,1.,0.],[1.75,1.25,0.]].map(|p|t.app.viewport.replay_position(p).unwrap());
+            t.block_drag(a,b);
+        } else {
+            t.click(0.5,1.);
+            t.enter("<0;250mm;0>");
+        }
+        t.step(vec![]);
+        let moved = t.saved_scene();
+        let mut expected = before.clone();
+        for i in [0,1] { expected["reference_images"][i]["origin"][1] = json!(1.); }
+        assert_eq!(moved,expected,"drag {drag}");
+        assert_eq!(t.app.reference_selection().len(),2);
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),before);
+        t.app.run(&t.ctx,Action::Redo);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),moved);
+        t.reopen();
+        t.view(crate::viewport::CubeFace::Top);
+        t.click(1.75,1.25);
+        t.modified(0.5,1.25,Modifiers::CTRL);
+        t.key(Key::M);
+        t.click(1.75,1.25);
+        t.enter("<0;-250mm;0>");
+        assert_eq!(t.saved_scene(),before);
+    }
+}
+
+#[test]
+fn native_reference_image_multi_group_component_release_scope_and_reopen() {
+    for shared in [false, true] {
+        let mut t = reference_set_fixture();
+        let before = t.saved_scene();
+        t.click(1.75,1.);
+        t.modified(0.5,1.,Modifiers::CTRL);
+        if shared {
+            t.key(Key::G);
+            t.dialog_key(Key::Escape,None);
+            assert_eq!(t.app.reference_selection().len(),2);
+            t.key(Key::G);
+            t.dialog_key(Key::Enter,Some("Paired drawings"));
+        } else {
+            t.context_item([0.5,1.,0.],"Make Group");
+        }
+        t.step(vec![]);
+        let grouped = t.saved_scene();
+        let group = &grouped["groups"][1];
+        assert_eq!(group["pictures"][0]["material"],"West");
+        assert_eq!(group["pictures"][1]["material"],"East");
+        assert_eq!(group["component"],shared);
+        if shared { assert_eq!(group["name"],"Paired drawings"); }
+        assert_eq!(grouped["reference_images"],json!([before["reference_images"][2]]));
+        assert!(t.app.reference_selection().is_empty());
+        let id = group["uid"].as_str().unwrap();
+        assert_eq!(t.app.selected,[id]);
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),before);
+        t.app.run(&t.ctx,Action::Redo);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),grouped);
+        t.reopen();
+        t.view(crate::viewport::CubeFace::Top);
+        for x in [1.75,0.5] {
+            t.click(x,1.);
+            assert_eq!(t.app.selected,[id]);
+            t.click(1.1,1.);
+            assert!(t.app.selected.is_empty());
+        }
+        t.key(Key::M);
+        t.click(1.75,1.);
+        t.enter("<0;125mm;0>");
+        t.step(vec![]);
+        let moved = t.saved_scene();
+        assert_eq!(moved["groups"][1]["xform"][13],json!(0.875));
+        t.key(Key::Space);
+        t.click(0.5,1.125);
+        t.app.run(&t.ctx,Action::Explode);
+        t.step(vec![]);
+        let after = t.saved_scene();
+        assert_eq!(after["reference_images"][0],before["reference_images"][2]);
+        assert_eq!(after["groups"],before["groups"]);
+        assert_eq!(after["protos"],before["protos"]);
+        assert_eq!(t.app.reference_selection().len(),2);
+        assert_eq!(after["reference_images"][1]["origin"],json!([0.,0.875,0.]));
+        assert_eq!(after["reference_images"][2]["origin"],json!([1.25,0.875,0.]));
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),moved);
+        t.app.run(&t.ctx,Action::Redo);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),after);
+    }
+}
+
+#[test]
+fn native_reference_image_component_copy_array_keeps_one_picture_definition() {
+    let mut t = reference_move_fixture();
+    t.click(2.25, 0.25);
+    t.key(Key::G);
+    t.dialog_key(Key::Enter, Some("Facade"));
+    t.step(vec![]);
+    let before = t.saved_scene();
+    t.key(Key::M);
+    t.click(2.25, 0.25);
+    crate::CONTROL_PRESS.set(true);
+    t.step(vec![]);
+    assert!(t.app.alternate_mode);
+    t.enter("<0;1m;0>");
+    let first = t.saved_scene();
+    assert_eq!(t.app.objects.len(), 3);
+    t.enter("2x");
+    t.step(vec![]);
+    let after = t.saved_scene();
+    let groups = after["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 4);
+    assert_eq!(after["protos"], before["protos"]);
+    assert_eq!(groups[0], before["groups"][0]);
+    assert_eq!(groups[1], before["groups"][1]);
+    for (i, instance) in groups[2..].iter().enumerate() {
+        assert_eq!(instance["proto"], groups[1]["proto"]);
+        assert_eq!(instance["xform"][13].as_f64(), Some((i+1) as f64));
+        assert!(instance["picture"].is_null());
+    }
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), first);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), after);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    t.key(Key::M);
+    t.click(2.25, 1.25);
+    t.enter("<0;125mm;0>");
+    t.step(vec![]);
+    let moved = t.saved_scene();
+    assert_eq!(moved["groups"][2]["xform"][13], json!(1.125));
+    for i in [0,1,3] { assert_eq!(moved["groups"][i], groups[i]); }
+}
+
+#[test]
+fn native_reference_image_group_component_move_release_and_reopen() {
+    for component in [false, true] {
+        let mut t = reference_move_fixture();
+        let before = t.saved_scene();
+        if component {
+            t.click(2.25, 0.25);
+            assert!(t.app.enabled(Action::MakeComponent, &t.ctx));
+            t.key(Key::G);
+            t.dialog_key(Key::Escape, None);
+            assert_eq!(t.saved_scene(), before);
+            t.key(Key::G);
+            t.dialog_key(Key::Enter, Some("Facade"));
+        } else {
+            t.context_item([2.25, 0.25, 0.], "Make Group");
+        }
+        t.step(vec![]);
+        let grouped = t.saved_scene();
+        let group = &grouped["groups"][1];
+        assert_eq!(group["picture"]["material"], "Survey", "{:?}", t.app.error);
+        assert_eq!(group["name"], if component { "Facade" } else { "Survey" });
+        assert_eq!(group["component"], component);
+        assert!(grouped["reference_images"].is_null());
+        assert_eq!(grouped["protos"][1], json!({"edges":[],"faces":[]}));
+        let id = group["uid"].as_str().unwrap();
+        assert_eq!(t.app.selected, [id]);
+        assert!(t.app.current_reference().is_none());
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), before);
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), grouped);
+        t.reopen();
+        t.view(crate::viewport::CubeFace::Top);
+        t.click(2.5, 0.25);
+        assert!(t.app.part_selection.as_ref().is_some_and(|p| p.edges.len() == 1));
+        t.click(2.25, 0.25);
+        assert_eq!(t.app.selected, [id]);
+        assert!(t.app.current_reference().is_none() && t.app.part_selection.is_none());
+        t.key(Key::M);
+        t.click(2.25, 0.25);
+        t.enter("<0;125mm;0>");
+        t.step(vec![]);
+        let moved = t.saved_scene();
+        assert_eq!(moved["groups"][1]["xform"][13], json!(0.125), "{:?}", t.app.error);
+        assert_eq!(moved["groups"][0], before["groups"][0]);
+        t.key(Key::Space);
+        t.click(2.25, 0.375);
+        assert!(t.app.enabled(Action::Explode, &t.ctx));
+        t.app.run(&t.ctx, Action::Explode);
+        t.step(vec![]);
+        let released = t.saved_scene();
+        assert_eq!(released["reference_images"][0]["origin"], json!([1.5,0.125,0.]), "{:?}", t.app.error);
+        assert_eq!(released["groups"], before["groups"]);
+        assert_eq!(released["protos"], before["protos"]);
+        assert_eq!(t.app.current_reference().unwrap().material, "Survey");
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), moved);
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), released);
+        t.reopen();
+        t.view(crate::viewport::CubeFace::Top);
+        t.click(2.25, 0.375);
+        assert_eq!(t.app.current_reference().unwrap().material, "Survey");
+    }
+}
+
+#[test]
+fn native_reference_image_explode_confirmation_group_history_and_reopen() {
+    let mut t = reference_move_fixture();
+    let before = t.saved_scene();
+    let at = [2.25,0.25,0.];
+    t.context_item(at, "Explode Image");
+    t.modal_button("Cancel");
+    t.step(vec![]);
+    assert!(t.app.current_reference().is_some());
+    assert_eq!(t.saved_scene(),before);
+    t.context_item(at, "Explode Image");
+    t.modal_button("Explode");
+    t.step(vec![]);
+    let after = t.saved_scene();
+    assert!(t.app.current_reference().is_none(),"{:?}",t.app.error);
+    assert!(after["reference_images"].is_null());
+    assert_eq!(after["groups"][0],before["groups"][0]);
+    assert_eq!(after["protos"][0],before["protos"][0]);
+    let group = &after["groups"][1];
+    assert_eq!(group["name"],"Survey");
+    assert_eq!(t.app.selected,[group["uid"].as_str().unwrap()]);
+    assert!(t.app.part_selection.is_none());
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),after);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    t.click(2.25,0.25);
+    assert_eq!(t.app.selected,[group["uid"].as_str().unwrap()]);
+    t.key(Key::M);
+    t.click(2.25,0.25);
+    t.enter("<0;125mm;0>");
+    t.step(vec![]);
+    let moved = t.saved_scene();
+    assert_eq!(moved["groups"][1]["xform"][13],json!(0.125));
+    assert_eq!(moved["groups"][0],before["groups"][0]);
+    assert_eq!(moved["protos"],after["protos"]);
 }
 
 #[test]

@@ -255,6 +255,8 @@ struct Reference {
 
 #[derive(Deserialize)]
 struct Group {
+    picture: Option<super::textures::Reference>,
+    pictures: Option<Vec<super::textures::Reference>>,
     #[serde(default)]
     children: Vec<Group>,
     uid: String,
@@ -694,6 +696,8 @@ struct Owner {
 }
 
 struct Reader<'a> {
+    picture_library: Option<&'a super::textures::Library>,
+    max_pictures: usize,
     texture_source: Option<&'a super::textures::Library>,
     source: &'a [u8],
     protos: &'a [Proto],
@@ -712,6 +716,27 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn group(&mut self, group: Group, parent: Option<Pose>, depth: usize) -> Result<Creation> {
         let leaf = group.children.is_empty();
+        let pictures = match (group.picture, group.pictures) {
+            (None, None) => None,
+            (Some(picture), None) => Some(vec![picture]),
+            (None, Some(rows)) if (2..=super::textures::Reference::MAX_COUNT).contains(&rows.len()) => Some(rows),
+            _ => return Err(unsupported()),
+        };
+        if let Some(images) = &pictures {
+            let mut names = HashSet::new();
+            if !leaf || group.proto != self.owners.len() || group.ext.is_some()
+                || (images.len() == 1 && images[0].origin != [0.; 3])
+                || images[0].origin.iter().any(|v| v.abs() >= 0.00005)
+                || images.iter().any(|picture| picture.locked
+                    || !names.insert(&picture.material)
+                    || !self.layers.contains(picture.layer.as_str())
+                    || !self.picture_library.and_then(|l| l.get(&picture.material))
+                        .is_some_and(|tile| picture.valid_for_tile(tile)))
+            {
+                return Err(unsupported());
+            }
+            self.max_pictures = self.max_pictures.max(images.len());
+        }
         if group
             .terrain
             .is_some_and(|t| leaf || !t.valid() || group.text3d.is_some())
@@ -773,7 +798,10 @@ impl Reader<'_> {
         // occur on containers. A standalone leaf still needs real geometry.
         let (mesh, source) = if group.proto == self.owners.len() {
             let block = self.protos.get(group.proto).ok_or_else(unsupported)?.block;
-            let mesh = if let Some(index) = block {
+            let mesh = if let Some(images) = pictures {
+                if block.is_some() { return Err(unsupported()); }
+                Some(Mesh::from_pictures(images))
+            } else if let Some(index) = block {
                 let block = self.blocks.get(index).ok_or_else(unsupported)?;
                 let (mesh, assigned) = primitive(block, group.ext, self)?;
                 if let Some(meta) = self.workbench.as_mut() {
@@ -910,6 +938,9 @@ impl Reader<'_> {
                 _ => {}
             }
             if let Some(source_mesh) = &owner.mesh {
+                if source_mesh.pictures().is_some() && (!leaf || group.ext.is_some()) {
+                    return Err(unsupported());
+                }
                 world.placed(source_mesh.extent())?;
             } else if leaf {
                 return Err(unsupported());
@@ -1003,7 +1034,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         layout,
         mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
+    let grouped_pictures = matches!(igz_format, super::fm::PICTURE_FORMAT | super::fm::MULTI_PICTURE_FORMAT);
+    let multiple = igz_format == super::fm::MULTI_PICTURE_FORMAT;
     let igz_format = match (igz_format, scene_format, scene.kept_components.is_empty()) {
+        (_, Some(format), _) if grouped_pictures && format < super::fm::KEPT_FORMAT => format,
         (version, Some(format), _) if format < super::fm::KEPT_FORMAT
             && Some(version) == super::fm::reference_format(&scene.reference_images, &scene.material_images) => format,
         _ if !scene.reference_images.is_empty() => return Err(unsupported()),
@@ -1325,6 +1359,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         return Err(unsupported());
     }
     let mut reader = Reader {
+        picture_library: grouped_pictures.then_some(&scene.material_images),
+        max_pictures: 0,
         texture_source: (igz_format >= super::fm::POSITION_FORMAT)
             .then_some(&scene.material_images),
         source: bytes,
@@ -1360,6 +1396,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
         kept.push(row);
+    }
+    if grouped_pictures != (reader.max_pictures > 0) || multiple != (reader.max_pictures > 1) {
+        return Err(unsupported());
     }
     if !lin_format
         && !line_format

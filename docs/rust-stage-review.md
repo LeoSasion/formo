@@ -1,5 +1,46 @@
 # Rust 迁移阶段审查
 
+## M310 多图确认、独立转面和锁定
+
+- 对照 400d6bda^ 的 views/main_window.py、tools/move.py。D16t、D16u。Delete 和通用炸开先核对会话、修订、放置状态和选区。多图只接受未锁定的可编辑目标。复用 reference_indices 和原叠放顺序，集中验证后更新同一补丁。删除保留材质与描图，炸开逐图保留图层、双面映射和透明度。沿用取样逻辑，在共享像素的临时材质库中累计预算，末项失败不提交。批量锁定复用变换的整组选图核验。无新依赖、文件版本或 Alpha 范围变更。
+- 初测缺少两条批量命令。容量测试先用手写的非规范 FM，被原有读回检查拦截。改用建材质和载入贴图命令构造 255 张贴图再重开，验证新增贴图超预算时原子拒绝。material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 合计 175 通过。工作台无窗口 1257 通过、52 默认忽略。其中底图交互 31 通过。API 6、CLI connected_room、调试版及回放构建、WebAssembly 库检查通过，已有 set_scene 警告保留。
+- Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。后台增量 qa-20261226-160033 第三次尝试恢复设备后 4 套通过。最终 qa-20261226-160854 7 套通过，reference-review 132 步含右键锁定、撤销、Delete 后回车不确认、Esc、显式确认、撤销重做、Ctrl+Shift+G 后取消、右键炸开、重开后只移动 East 125 mm。两张截图有名称和图层。全量 qa-20261226-161232 217 套及末段到第 75 步通过。以 123555 和后续增量为基线，排除 replay.fm、归一随机身份和证明值，增量 7 份、全量 297 份 FM 均一致。均未取得系统焦点，客户端已退出。普通前台键鼠、其他显卡与干净系统待验。
+- U2h 兼容性探查。400d6bda^ 的 formats/igz.py 保存 billboard 为 true 或 "mesh"，另存 ifc。native.rs 的 billboard 为 false，fm_input.rs 的 Group 无这些字段。对 reference-review.fm 的隔离副本仅附加单个标签作对照，原样副本查询通过，其余三个 CLI 拒绝且文件字节不变。记录保存在 compat-M310-20261226-161221。仅证明当前保护行为，未验收真实 Qt 文件。
+- 本地 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M310-20261226-161221/formo_workbench.exe`，SHA-256 `5B7A921878E49C1063A0BACD5BD346849BBCB3A4940295AD55F3FDE8D096BEB1`。47 份 FM 只读核验通过，哈希不变。检查点 `checkpoint/formo-M310-20261226-161221`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M310-20261226-161221/`。接续先核对期间变动，按 U2h 分开追踪旧 Qt 图片组、朝向相机类型和模型树。D13d 与 IFC 另列。本次 Goal 周期禁止弹出置顶、抢焦点及切换前台。单客户端、无窗口优先，只用 FORMO_QA_BACKGROUND=1 做增量，功能大类结束后全量。不操作用户文件，不发布。
+
+## M309 多张散图的共同旋转中心与缩放框
+
+- D16s。复核 400d6bda^ 的 tools/rotate.py、tools/scale.py 和 core/history.py。沿用 Reference::rotated、Orientation、图片四角精度验证及工作台相对坐标控制柄。多图由 ReferenceBox 读取原始世界坐标角点。单图继续沿自己的边。变换验证全部成员后一次提交，斜图的非正交变形整笔拒绝。与固定面重合的成员保留选择。改填绑定完整材质名列表和修订，按原图重算。没有新增依赖或文件版本。
+- 先复现缺少 rotate_reference_images。测试修正了拉伸后需 FM 35 的预期。无窗口旋转测试改为吸附真实中点，后台回放以实际点取中心为准。首次 qa-20261226-154612 的缩放断言写死左边界 0.25 m，实存 0.24999988079071045 m。改读原角点，保留完整场景比较。复测 qa-20261226-154712 的 150 步及两张图移动、缩放和旋转预览通过。
+- 内核 material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display 和 events 共 172 通过。工作台 1255 通过、52 默认忽略。API 6、CLI connected_room、桌面和回放构建、WebAssembly 检查通过，Web 保留 set_scene 警告。最终后台增量 qa-20261226-155018 23 套通过，25 份 FM 归一一致。Windows DX12 NVIDIA 独显，未取得系统焦点。普通鼠标、其他后端与干净机器待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M309-20261226-155427/formo_workbench.exe`，SHA-256 `C7F85F2769628282C162ADFFF53A28A58A953D93044CCFF765514AA43ACD994B`。46 份 FM 只读核验通过。检查点 `checkpoint/formo-M309-20261226-155427`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M309-20261226-155427/`。接续先核对期间改动，再按 D16t 对照 views/main_window.py 的批量移除和转贴图面。不得操作用户数据。本次 Goal 周期单客户端，无窗口优先，禁止抢焦点、弹出置顶或切换前台。仅后台增量，图片大类完成再后台全量。不发布。
+
+## M308 多图选择、移动与图片定义
+
+- D16r。对照 400d6bda^ 的 gather_images、MoveImagePlanesCommand、MakeImageGroupCommand 和图片选择分支。多选快照绑定会话、修订、图层、材质和坐标。M 预览所有选图，提交一次 move_reference_images。group_reference_images 按文档顺序归入一个定义，FM 38 用 pictures 保存多个平面，FM 37 保持单图格式。解组重新选择还原的多张底图。共享实例分别解组时，新增材质累计校验贴图数量和解码预算，历史交换所有变更。绘制预算按实例中每幅图计两个三角形和四条吸附边。
+- 初测发现散图会抢走同平面描线的点击。viewport_image_trace 按真实边拾取和图片平面核对前后关系，选取、右键和空选变换共用入口。先确认点击用例失败，再复测单击、直接 M 与前方图片。内核 material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display 和 events 共 170 通过。工作台 1253 通过，52 默认忽略。API 6、CLI connected_room、桌面与回放构建、WebAssembly 检查通过。Web 保留 set_scene 警告。
+- 后台 qa-20261226-152239 的 reference-multi-preview.png 检查两张图和旧位置。最终增量 qa-20261226-152930 25 套通过，27 份 FM 归一一致，Windows DX12 NVIDIA 独显，未取得系统焦点。普通鼠标与其他后端待验。本轮未做大类全量。调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M308-20261226-153235/formo_workbench.exe`，SHA-256 `983C912BE2715F699F54A6ED0FAA72A3FAD9A5B2104E974F2F63D11303F398E3`。46 份 FM 只读核验通过。检查点 `checkpoint/formo-M308-20261226-153235`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M308-20261226-153235/`。
+- 下次先比较期间修改，从 D16s 继续。Qt 的 RotateImagePlanesCommand 与 ScaleImagePlanesCommand 处理列表。_make_copy_builder 未见散图，因此单独核实直接复制。删除保持单图按名确认。单客户端，无窗口优先。本次 Goal 周期内禁止前台弹窗、置顶或抢焦点，后台增量，图片大类完成再后台全量。不发布。
+
+## M307 底图组和共享图片实例
+
+- D16q 对照 400d6bda^ 的 MakeImageGroupCommand、tests/test_image_plane.py 和 _placed_image_planes。正常选择、右键和快捷键进入单文档事务。图片实例按所属组拾取和高亮，描线优先。FM 37 只在定义里写一次图片。解组按实例矩阵恢复一张底图，保留其他实例。与已有散图同名时分配新材质并核对预算。未开放多图混合选择、组内图片改尺寸或旧 Qt 图片组导入。
+- 初始回放缺少右键入口。接入后发现普通图片组移动会误入自动焊接，已从散几何候选中排除。缺材质目标一度可接受剪贴板快照，补入图片材质依赖并复测。边框吸附中点曾遮挡真实描线，现在只对绘制等推断提供边框，局部拾取读原始边。Web 构建隔离桌面解组入口后复查通过。整件阵列测试按正常 M 取基点后复制，再输入 2x。重开后无预选 M 仅移动命中实例。
+- 内核 material_images、fm_attributes、history、regroup、array_relayout 和 removal 共 143 通过。工作台 1249 通过、52 默认忽略，API 6 和 connected_room 通过。WebAssembly 保留 set_scene 警告。后台 qa-20261226-145817 检查重开高亮及线框像素，最终增量 qa-20261226-150742 24 套通过，26 份 FM 归一一致。Windows DX12 NVIDIA 独显，全程未取得系统焦点。前台鼠标与其他后端待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M307-20261226-151044/formo_workbench.exe`，SHA-256 `C94A3BC845AFC9103B93841CE562C4E9BB6E0F2E3595D5259A43343307BF9FE6`。45 份 FM 只读核验通过。检查点 `checkpoint/formo-M307-20261226-151044`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M307-20261226-151044/`。接续先比较期间修改，再从 D16r 开始。维持单客户端，无窗口优先。用户本次 Goal 周期内不弹出置顶或切换焦点，仅后台增量，图片大类结束再后台全量。不发布。
+
+## M306 按名移除单张参考图
+
+- 对照 69cee8f5，D16p。400d6bda^ 的 tests/test_image_plane.py 明确锁定底图被面遮挡时仍有按名删除入口。tools/eraser.py 未找到直接擦除图片的路径，E 保留描线行为。actions 分流 Delete，reference_image 复核绑定，native 仅在指定图片确认后传递移除授权，保留原面选区。内核 batch 与炸开共用底图取出逻辑，按单图锁状态和可写图层校验，源材质可继续取样。未操作用户文件。
+- 原不透明度测试沿用禁用 Delete 的旧预期，改为检查可取消的专用确认。工作台无窗口 1247 通过、52 默认忽略，内核 52、API 6、CLI connected_room 通过。WebAssembly 保留原 set_scene 警告。后台 qa-20261226-143909 检查取消、按名解锁并删除、历史、重开后取样。增量 qa-20261226-144109 的 20 套通过，22 份 FM 归一一致。Windows DX12 NVIDIA 独显，未取得系统焦点。普通鼠标、其他后端和图片大类全量仍待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M306-20261226-144020/formo_workbench.exe`，SHA-256 `3EB1B1FDCB148C4FF5CE222312D851CCB58FE485B77E3FC25094780235CA8462`，44 份 FM 只读核验通过。检查点 `checkpoint/formo-M306-20261226-144020`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M306-20261226-144020/`。接续先核对期间修改，再做 D16q。检查旧版 MakeImageGroupCommand、formats/igz.py、core/group.py 和 views/viewport/image_planes.py。单客户端，无窗口优先，本次 Goal 周期禁止抢焦点或置顶，仅后台增量，图片大类结束才全量。未发布。
+
+## M305 炸开单张底图
+
+- 对照 fe68cd40，D16o。核对 400d6bda^ 的 _on_explode_image、ImagePlane.as_group 和 MakeImageGroupCommand。区分贴图面与图片实体。右键复用原生对话框，按图片名确认。native 的确认任务单独传递会话、版本和材质名。内核限制工作台单步，检查移除权限、资源权限、重做、图层与图片锁。batch 和 textures 使用现有贴图取样、存储精度、显式网格和组事务。失败不写入调淡材质，成功一次事件同时报告新组和底图变化。已有涂装、同层相邻几何和其他底图不变。
+- 工作台无窗口 1244 通过、52 默认忽略，内核 51、API 6、CLI connected_room 通过。WebAssembly 检查仅有原 set_scene 警告。142613 和 142648 暴露回放读取容器定义的问题。改为解析子成员 proto 后 qa-20261226-142720 通过，含正反两面像素、取消、确认、撤销重做、重开和继续移动。后台 qa-20261226-143009 的 18 套增量通过，20 份 FM 归一一致。Windows DX12 NVIDIA 独显，未取得系统焦点。普通键鼠、其他后端、多图和图片大类全量待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M305-20261226-142900/formo_workbench.exe`，SHA-256 `38FD0F27CE2BC0D14DB2C0A1ED63FE00209006221CE7DA51D3D7FF2000D62B8A`，43 份 FM 只读核验通过。检查点 `checkpoint/formo-M305-20261226-142900`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M305-20261226-142900/`。接续先核对期间变更，从 D16p 图片删除确认与隔离继续。单客户端，无窗口优先，本次 Goal 周期禁止置顶或抢焦点，仅用后台增量，大类完成后全量。未发布。
+
 ## M304 单图锁定和穿透选择
 
 - 对照 `268cfa62`，D16n。核对旧版 image_planes.py、interaction.py、paint.py 和 main_window.py。原生版锁定即取消选中，避免预选变换误用底图。右键菜单保留原命中，解锁行绑定会话、版本、图块和图片，解锁后才选中。内核批处理先检查图层和单图锁，锁定时只能解锁。沿用工作台资源权限、单步历史和事件。FM 36 保存锁定，不改变涂装、图层和既有底图向量。

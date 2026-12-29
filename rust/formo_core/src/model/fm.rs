@@ -72,6 +72,8 @@ pub(super) const FADED_REFERENCE_FORMAT: u8 = 33;
 pub(super) const RESIZED_REFERENCE_FORMAT: u8 = 34;
 const STRETCHED_REFERENCE_FORMAT: u8 = 35;
 const LOCKED_REFERENCE_FORMAT: u8 = 36;
+pub(super) const PICTURE_FORMAT: u8 = 37;
+pub(super) const MULTI_PICTURE_FORMAT: u8 = 38;
 
 // The two plane vectors already carry the size. Older files require them
 // to agree with the material tile, including stretched placements.
@@ -331,6 +333,10 @@ pub(super) fn snapshot<'a>(
     #[derive(Serialize)]
     struct Group<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
+        picture: Option<&'a super::textures::Reference>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pictures: Option<&'a [super::textures::Reference]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         axes: Option<[f64; 16]>,
         #[serde(skip_serializing_if = "Option::is_none")]
         scale_factors: Option<[f64; 3]>,
@@ -459,7 +465,10 @@ pub(super) fn snapshot<'a>(
                 let [[a, b, c], [d, e, f], [g, h, i]] = rows.0;
                 Placement::Rigid([a, d, g, 0., b, e, h, 0., c, f, i, 0., x, y, z, 1.])
             };
+            let pictures = mesh.filter(|_| first).and_then(Mesh::pictures);
             Group {
+                picture: pictures.filter(|rows| rows.len() == 1).map(|rows| &rows[0]),
+                pictures: pictures.filter(|rows| rows.len() > 1),
                 terrain: entry.container.as_ref().and_then(|c| c.terrain),
                 text3d: entry.container.as_ref().and_then(|c| c.text.as_ref()),
                 scale_factors: object.scale_factors.as_deref().copied(),
@@ -575,8 +584,12 @@ pub(super) fn snapshot<'a>(
     let protos = numbered(tree, kept, workbench, curves)
         .map(move |(row, ids)| Proto(ids, row.mesh.as_ref(), materials));
     let mut igz_format = 1;
+    let mut max_pictures = 0;
     let mut scaled_instances = false;
     for entry in super::hierarchy::walk(objects).chain(kept) {
+        if let Some(rows) = entry.mesh.as_ref().and_then(Mesh::pictures) {
+            max_pictures = max_pictures.max(rows.len());
+        }
         scaled_instances |= entry.object.instance_scale.is_some();
         if entry.container.as_ref().is_some_and(|c| c.text.is_some()) {
             igz_format = igz_format.max(TEXT_FORMAT);
@@ -648,9 +661,15 @@ pub(super) fn snapshot<'a>(
     };
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
-        igz_format: reference_format(reference_images, textures)
-            .unwrap_or(if kept.is_empty() { scene_format } else { KEPT_FORMAT }),
-        scene_format: (!kept.is_empty() || !reference_images.is_empty()).then_some(scene_format),
+        igz_format: if max_pictures > 1 {
+            MULTI_PICTURE_FORMAT
+        } else if max_pictures == 1 {
+            PICTURE_FORMAT
+        } else {
+            reference_format(reference_images, textures)
+                .unwrap_or(if kept.is_empty() { scene_format } else { KEPT_FORMAT })
+        },
+        scene_format: (max_pictures > 0 || !kept.is_empty() || !reference_images.is_empty()).then_some(scene_format),
         base_format: (include_colors
             || include_lin
             || line_types

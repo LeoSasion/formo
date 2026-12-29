@@ -475,6 +475,9 @@ impl Document {
                 owners.insert(id.to_owned());
             }
             names.extend(row.object.material.iter());
+            if let Some(images) = row.mesh.as_ref().and_then(|mesh| mesh.pictures()) {
+                names.extend(images.iter().map(|image| &image.material));
+            }
             if let Some(attrs) = row.mesh.as_ref().and_then(|mesh| mesh.attributes()) {
                 names.extend(attrs.edges.iter().filter_map(|e| e.material.as_ref()));
                 for face in &attrs.faces {

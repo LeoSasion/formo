@@ -3,6 +3,8 @@ use glam::Vec3;
 use serde_json::json;
 
 use super::{DrawnProfile, Gesture, TapeMode, Tool, Workbench};
+#[cfg(not(target_arch = "wasm32"))]
+use super::ScaleTarget;
 use crate::app::units::ValueTarget;
 use crate::{chrome::MUTED, viewport::ConstructionPoint};
 
@@ -368,7 +370,7 @@ impl Workbench {
     ) -> bool {
         // Revising a local edge must not select its entire owner.
         let select_result = !matches!(profile, DrawnProfile::Motion { .. } | DrawnProfile::Terrain { .. })
-            && !matches!(&profile, DrawnProfile::Scale(spec) if spec.image);
+            && !matches!(&profile, DrawnProfile::Scale(spec) if matches!(spec.target, ScaleTarget::Pictures(_)));
         self.pending_gesture = Some(Gesture::ProfileCommitted(profile, sides));
         self.native_snapshot(
             ctx,
@@ -391,11 +393,11 @@ impl Workbench {
         let (base, DrawnProfile::Scale(spec)) = self.last_drawing.as_ref()? else {
             return None;
         };
-        let same = if spec.image {
-            self.selected.is_empty() && self.current_reference()
-                .is_some_and(|p| p.material == spec.id && self.can_edit_reference(p))
-        } else {
-            self.selected == std::slice::from_ref(&spec.id) && self.current_reference().is_none()
+        let images = self.reference_selection();
+        let same = match &spec.target {
+            ScaleTarget::Pictures(names) => self.selected.is_empty() && images.iter().all(|p| self.can_edit_reference(p))
+                && images.iter().map(|p| &p.material).eq(names),
+            ScaleTarget::Object(id) => self.selected == std::slice::from_ref(id) && images.is_empty(),
         };
         (same
             && self.hidden_selection.is_empty()
@@ -936,7 +938,7 @@ impl Workbench {
         uniform: bool,
         text: &str,
     ) -> Option<[f64; 3]> {
-        let image = self.current_reference().is_some();
+        let image = !self.reference_selection().is_empty();
         let comma = self.units.document.decimal_comma();
         // Keep the original explicit X,Y,Z form. A semicolon also works
         // with decimal commas and separates lengths with their own units.
@@ -947,7 +949,7 @@ impl Workbench {
             .take(4)
             .map(str::trim)
             .collect();
-        if fields.len() > 3 || image && fields.len() > 2 {
+        if fields.len() > 3 || self.current_reference().is_some() && fields.len() > 2 {
             return None;
         }
         let mut entries = fields.into_iter().map(|field| {
@@ -1389,20 +1391,22 @@ impl Workbench {
             let Some(f) = self.grip_input(spec.grip, spec.spans, spec.uniform, text) else {
                 return false;
             };
-            if spec.image {
-                return self.revise_profile(ctx, formo_core::model::ProfileValue::ScaleReference {
-                    material: spec.id.clone(), factors: [f[0], f[1]],
-                });
-            }
-            let factors = std::array::from_fn(|i| spec.original_scale[i] * f[i]);
-            let id = spec.id.clone();
-            return self
-                .revise_profile(ctx, formo_core::model::ProfileValue::Scale { id, factors });
+            use formo_core::model::ProfileValue;
+            let value = match &spec.target {
+                ScaleTarget::Pictures(names) => match names.as_slice() {
+                    [one] => ProfileValue::ScaleReference { material: one.clone(), factors: [f[0], f[1]] },
+                    _ => ProfileValue::ScaleReferences { materials: names.clone(), factors: f },
+                },
+                ScaleTarget::Object(id) => ProfileValue::Scale {
+                    id: id.clone(), factors: std::array::from_fn(|i| spec.original_scale[i] * f[i]),
+                },
+            };
+            return self.revise_profile(ctx, value);
         }
         if let (Tool::Scale, Gesture::Scale { grip, .. }) = (&self.tool, &self.gesture) {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
-                let Some(extent) = self.current_reference().map(|p| [p.size[0], p.size[1], 0.])
+                let Some(extent) = self.reference_spans()
                     .or_else(|| self.viewport.native_scale_spans(&self.selected)) else {
                     return false;
                 };

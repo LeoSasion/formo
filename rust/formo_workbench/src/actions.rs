@@ -133,6 +133,8 @@ pub(super) enum NameTarget {
     Object(RowTargets),
     Component(Vec<String>),
     #[cfg(not(target_arch = "wasm32"))]
+    PictureComponent(Vec<super::reference_image::SelectedReference>),
+    #[cfg(not(target_arch = "wasm32"))]
     LocalComponent {
         session: String,
         revision: String,
@@ -152,7 +154,7 @@ impl NameTarget {
             Self::Object(_) => ("Rename Object", "重命名对象"),
             Self::Component(_) => ("Make Component", "制作组件"),
             #[cfg(not(target_arch = "wasm32"))]
-            Self::LocalComponent { .. } => ("Make Component", "制作组件"),
+            Self::PictureComponent(_) | Self::LocalComponent { .. } => ("Make Component", "制作组件"),
             Self::NewLayer => ("New Layer", "新建图层"),
             Self::NewAssignedLayer(_) => ("New Layer for Selection", "新建图层并移入选区"),
             Self::Layer(_) => ("Rename Layer", "重命名图层"),
@@ -165,6 +167,8 @@ impl NameTarget {
 }
 
 pub(super) enum Dialog {
+    #[cfg(not(target_arch = "wasm32"))]
+    ReviewReference(Vec<super::reference_image::SelectedReference>, super::reference_image::Decision),
     #[cfg(not(target_arch = "wasm32"))]
     ReferenceProperty {
         field: super::reference_image::Property,
@@ -669,6 +673,10 @@ impl Action {
             MakeUnique => ("Make Unique", "独立化组件"),
             ReplaceComponent => ("Replace Component…", "替换组件…"),
             SplitComponent => ("Split into Parts", "拆为零件"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Explode if app.reference_selection().len() > 1 => ("Explode Images…", "炸开多张图片…"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Explode if app.current_reference().is_some() => ("Explode Image", "炸开图片"),
             Explode => ("Explode Group", "炸开组"),
             EnterGroup
                 if app.is_native()
@@ -690,6 +698,10 @@ impl Action {
             Show => ("Show Object", "显示对象"),
             UnhideLast => ("Unhide Last", "显示上次隐藏的内容"),
             UnhideAll => ("Unhide All", "全部取消隐藏"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Lock if app.reference_selection().len() > 1 => ("Lock images", "锁定所选图片"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Lock if app.current_reference().is_some() => ("Lock image", "锁定图片"),
             Lock => ("Lock Group", "锁定组"),
             Unlock => ("Unlock Group", "解锁组"),
             ReverseFaces => ("Reverse Faces", "反转面"),
@@ -1157,8 +1169,11 @@ impl Workbench {
                 });
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if action == SelectNone && self.current_reference().is_some() {
-            return true;
+        if matches!(action, Delete | SelectNone | MakeGroup | MakeComponent | Explode | Lock)
+            && !self.reference_selection().is_empty()
+            || matches!(action, Tool(super::Tool::Rotate | super::Tool::Scale)) && self.reference_selection().len() > 1
+        {
+            return action == SelectNone || self.reference_selection().iter().all(|p| self.can_edit_reference_property(p));
         }
         if !self.selected_guides.is_empty() && action == SelectNone {
             return true;
@@ -1342,12 +1357,13 @@ impl Workbench {
                 self.hidden_selection.is_empty()
                     && (1..=formo_api::MAX_GROUP_MEMBERS).contains(&self.selected.len())
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Explode if self.is_native() => {
                 self.hidden_selection.is_empty()
                     && self.selected.len() == 1
-                    && self.outliner_groups.iter().any(|g| {
+                    && (self.picture_to_release().is_some() || self.outliner_groups.iter().any(|g| {
                         g.parent.as_deref() == Some(self.selected[0].as_str())
-                    })
+                    }))
             }
             MakeGroup => {
                 self.can_group
@@ -1643,6 +1659,8 @@ impl Workbench {
             ),
             Delete if self.sheets_active() => self.remove_sheet_item(ctx),
             #[cfg(not(target_arch = "wasm32"))]
+            Delete if self.request_reference_removal() => {}
+            #[cfg(not(target_arch = "wasm32"))]
             Delete if !self.annotations.selected_dimensions.is_empty() => {
                 if self.selected.is_empty()
                     && self.hidden_selection.is_empty()
@@ -1679,6 +1697,14 @@ impl Workbench {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Delete if self.is_native() => self.request_removal(),
+            #[cfg(not(target_arch = "wasm32"))]
+            MakeGroup if !self.reference_selection().is_empty() => self.group_reference(ctx, None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Explode if !self.reference_selection().is_empty() => self.review_image_explosion(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Lock if !self.reference_selection().is_empty() => return self.lock_reference_selection(ctx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Explode if self.picture_to_release().is_some() => self.release_picture(ctx),
             #[cfg(not(target_arch = "wasm32"))]
             MakeGroup if self.is_native() && self.local_selection() => {
                 if let Some(part) = &self.part_selection {
@@ -2214,7 +2240,9 @@ impl Workbench {
             let image = None::<()>;
             if let Some(_image) = image {
                 #[cfg(not(target_arch = "wasm32"))]
-                self.select_reference(&_image, Modifiers::NONE);
+                if !self.reference_selection().iter().any(|p| p.material == _image.material) {
+                    self.select_reference(&_image, Modifiers::NONE);
+                }
             } else if let Some(crate::viewport::BoundaryPick::Selected(part)) = part {
                 // A whole row includes all its faces and edges. Only a
                 // subelement selection requires an exact membership hit.
@@ -2262,6 +2290,17 @@ impl Workbench {
             }
             #[cfg(not(target_arch = "wasm32"))]
             if self.unlock_image_menu(ui, response.id) {
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.reference_selection().len() > 1 {
+                self.menu_item(ui, MakeGroup);
+                self.menu_item(ui, MakeComponent);
+                self.menu_item(ui, Tool(super::Tool::Move));
+                self.menu_item(ui, Tool(super::Tool::Rotate));
+                self.menu_item(ui, Tool(super::Tool::Scale));
+                self.multi_reference_menu(ui);
+                self.menu_item(ui, SelectNone);
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2623,6 +2662,8 @@ impl Workbench {
                     let current = match target {
                         NameTarget::NewAssignedLayer(rows) => rows.current(self, ctx, Action::AssignLayer),
                         NameTarget::Object(rows) => rows.current(self, ctx, Action::Rename),
+                        NameTarget::PictureComponent(picks) => self.reference_selection() == picks.as_slice()
+                            && self.enabled(Action::MakeComponent, ctx),
                         NameTarget::LocalComponent {
                             session,
                             revision,
@@ -2697,7 +2738,7 @@ impl Workbench {
                         .any(|folder| folder.name == name && folder.name != *current),
                     NameTarget::Object(_) | NameTarget::Component(_) => false,
                     #[cfg(not(target_arch = "wasm32"))]
-                    NameTarget::LocalComponent { .. } => false,
+                    NameTarget::PictureComponent(_) | NameTarget::LocalComponent { .. } => false,
                 };
                 let unchanged = matches!(target, NameTarget::Layer(current) if current == name)
                     || matches!(target, NameTarget::Object(rows)
@@ -2732,6 +2773,12 @@ impl Workbench {
                             }
                             NameTarget::Component(ids) => {
                                 json!({"op":"component_make", "ids":ids, "name":name})
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            NameTarget::PictureComponent(_) => {
+                                self.group_reference(ctx, Some(name.to_owned()));
+                                finished = true;
+                                return;
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             NameTarget::LocalComponent { part, .. } => {
@@ -2834,6 +2881,8 @@ impl Workbench {
             Dialog::ReplaceSolids(state) => finished = self.solid_confirmation_form(ui, state),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Rail(editor) => finished = self.rail_editor(ui, editor),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::ReviewReference(pick, decision) => finished = self.review_reference_form(ui, pick, *decision),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::ReferenceProperty { field, pick, text, focus } => {
                 finished = self.reference_property_form(ui, *field, pick, text, focus);

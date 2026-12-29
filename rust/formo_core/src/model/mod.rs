@@ -372,7 +372,7 @@ struct Patch {
     #[serde(skip)]
     hidden_in: Option<Vec<String>>,
     #[serde(skip)]
-    texture: Option<textures::Change>,
+    texture_changes: Vec<textures::Change>,
     #[serde(skip)]
     reference_images: Option<Vec<textures::Reference>>,
     site: Option<survey::Book>,
@@ -412,7 +412,7 @@ impl Patch {
             || self.sections.is_some()
             || self.patterns.is_some()
             || self.lines.is_some()
-            || self.texture.is_some()
+            || !self.texture_changes.is_empty()
             || self.reference_images.is_some()
             || self.site.is_some()
             || self.dimension_edit.is_some()
@@ -506,7 +506,7 @@ impl Patch {
             materials_updated: self
                 .colors
                 .keys()
-                .chain(self.texture.iter().map(|c| &c.name).filter(|key| {
+                .chain(self.texture_changes.iter().map(|c| &c.name).filter(|key| {
                     !self.colors.contains_key(*key)
                         && !self.materials.iter().any(|m| &m.name == *key)
                 }))
@@ -660,6 +660,9 @@ trait Host {
     }
     fn plan_resource_rename(&self, _kind: document::ResourceKind, _old: &str, _new: &str) -> Result<document::ResourceRename> {
         fail("unsupported_host", "Rename layers and materials in a native document.")
+    }
+    fn pictures(&self, _owner: &str) -> Option<&[textures::Reference]> {
+        None
     }
     fn scene_roots(&self) -> Option<&[Creation]> {
         None
@@ -1007,14 +1010,20 @@ fn dispatch_with<H: Host>(
     control.check()?;
     if request.steps.iter().any(|s| matches!(s,
         Step::PlaceReferenceImage { .. } | Step::SetReferenceOpacity { .. }
-        | Step::MoveReferenceImage { .. } | Step::ResizeReferenceImage { .. }
-        | Step::RotateReferenceImage { .. }
-        | Step::ScaleReferenceImage { .. } | Step::SetReferenceLock { .. }
+        | Step::MoveReferenceImage { .. } | Step::MoveReferenceImages { .. }
+        | Step::ResizeReferenceImage { .. }
+        | Step::RotateReferenceImage { .. } | Step::RotateReferenceImages { .. }
+        | Step::GroupReferenceImage { .. } | Step::GroupReferenceImages { .. }
+        | Step::UngroupReferenceImage { .. }
+        | Step::ScaleReferenceImage { .. } | Step::ScaleReferenceImages { .. } | Step::SetReferenceLock { .. }
+        | Step::LockReferenceImages { .. }
+        | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
+        | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
     ))
         && (request.steps.len() != 1 || source.entry != EventEntry::Workbench
             || source.plugin_command.is_some() || !access.resources || request.base.is_none())
     {
-        return fail("permission", "Edit one reference image in the current workbench document.");
+        return fail("permission", "Edit reference images in one step in the current workbench document.");
     }
     let requires_write_grant = request.requires_write_grant();
     let Request {
@@ -1318,6 +1327,9 @@ fn dispatch_with<H: Host>(
                     edit: formo_api::LeaderEdit::Remove { .. }
                         | formo_api::LeaderEdit::RemoveMany { .. }
                 } | Step::SetMaterialTexture { image: None, .. }
+                    | Step::UngroupReferenceImage { .. }
+                    | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
+                    | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
                     | Step::Terrain {
                         edit: formo_api::TerrainEdit::RemoveProfile { .. }
                             | formo_api::TerrainEdit::RemovePath { .. }
@@ -1433,6 +1445,9 @@ fn dispatch_with<H: Host>(
                 edit: formo_api::LeaderEdit::Remove { .. }
                     | formo_api::LeaderEdit::RemoveMany { .. }
             } | Step::SetMaterialTexture { image: None, .. }
+                | Step::UngroupReferenceImage { .. }
+                | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
+                | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
                 | Step::Terrain {
                     edit: formo_api::TerrainEdit::RemoveProfile { .. }
                         | formo_api::TerrainEdit::RemovePath { .. }

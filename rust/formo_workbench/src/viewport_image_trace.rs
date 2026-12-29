@@ -40,7 +40,7 @@ impl Geometry {
         // cover another editable scan, while tracing still needs its plane.
         self.image_hit(ray, |_image| {
             #[cfg(not(target_arch = "wasm32"))]
-            if selectable_only && _image.source.as_ref().is_some_and(|r| r.locked) {
+            if selectable_only && _image.owner.is_none() && _image.source.as_ref().is_none_or(|r| r.locked) {
                 return false;
             }
             #[cfg(target_arch = "wasm32")]
@@ -51,9 +51,30 @@ impl Geometry {
         })
     }
 
+    pub(super) fn picture_owner(&self, ray: Ray) -> Option<&str> {
+        if !self.reference_images.iter().any(|image| image.owner.is_some()) { return None; }
+        self.front_image(ray, self.first_hit(ray).map(|hit| hit.0), true)?.1.owner.as_deref()
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn reference_under(&self, ray: Ray) -> Option<&material::ReferenceImage> {
-        self.front_image(ray, self.first_hit(ray).map(|hit| hit.0), true).map(|(_, image)| image)
+    pub(super) fn reference_under(&self, cursor: CursorProjection) -> Option<&material::ReferenceImage> {
+        let ray = cursor.ray();
+        let (depth, image) = self.front_image(ray, self.first_hit(ray).map(|hit| hit.0), true)?;
+        image.source.as_ref()?;
+        // A visible tracing edge takes precedence for either button and for
+        // direct transforms. Compare at the snapped point on a tilted scan.
+        if let Some(hit) = self.linked_hit(cursor, InferenceOptions::default())
+            && hit.edge.is_some()
+            && hit.object.is_some_and(|id| self.editable_sources.contains_key(id))
+        {
+            let [a, b, _, d] = image.corners.map(Vec3::from_array);
+            let normal = (b - a).cross(d - a).normalize_or_zero();
+            let offset = (Vec3::from_array(hit.point.position) - a).dot(normal);
+            if offset * normal.dot(ray.direction).signum() <= 1e-4_f32.max(1e-5 * depth.abs()) {
+                return None;
+            }
+        }
+        Some(image)
     }
 
     pub(super) fn trace_surface(&self, ray: Ray) -> Option<ConstructionHit<'_>> {

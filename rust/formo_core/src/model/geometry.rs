@@ -51,6 +51,7 @@ pub struct Mesh {
 
 #[derive(Clone, Debug, Default)]
 struct ElementData {
+    pictures: Option<Arc<[super::textures::Reference]>>,
     section_circle: Option<Radial>,
     equator: Option<Radial>,
     attributes: Option<Arc<formo_api::MeshAttributes>>,
@@ -385,6 +386,31 @@ impl Mesh {
         })
     }
 
+    /// A raster definition participates in placement, sharing and bounds only.
+    /// Its support corners must never become vertices, edges or face loops.
+    pub(super) fn from_pictures(pictures: Vec<super::textures::Reference>) -> Self {
+        let points: Vec<_> = pictures.iter().flat_map(|image| image.plane_points()).collect();
+        let mut mesh = Self::from_graph(WireMesh {
+            bounds: WireMesh::bounds_of(&points),
+            points: Vec::new(),
+            edges: Cow::Borrowed(&[]),
+            faces: Cow::Borrowed(&[]),
+            explicit: None,
+            radial: None,
+            cylinder: None,
+            edge_roles: Vec::new(),
+            holes: Vec::new(),
+            pieces: Vec::new(),
+            projections: Default::default(),
+        });
+        mesh.edit_data().pictures = Some(pictures.into());
+        mesh
+    }
+
+    pub(super) fn pictures(&self) -> Option<&[super::textures::Reference]> {
+        self.edits.as_ref()?.pictures.as_deref()
+    }
+
     pub(super) fn from_graph(wire: WireMesh) -> Self {
         Self {
             size: [0.; 3],
@@ -622,7 +648,7 @@ impl Mesh {
     }
 
     pub(super) fn is_profile(&self) -> bool {
-        self.size[2] == 0. && !self.is_explicit() && self.loose_edges() == 0
+        self.size[2] == 0. && self.pictures().is_none() && !self.is_explicit() && self.loose_edges() == 0
     }
 
     // A canonical rectangle and a four-point polygon can encode the same
@@ -651,6 +677,7 @@ impl Mesh {
     }
 
     pub(super) fn fill_profile(&mut self) -> Result<()> {
+        if self.pictures().is_some() { return fail("reference_image", "Choose a wire to fill."); }
         let Some(source) = self.wire_mesh.as_deref().filter(|w| w.explicit.is_none()) else {
             return fail(
                 "not_wire",

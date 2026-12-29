@@ -21,6 +21,10 @@ pub(super) struct SurfaceAsset {
 
 #[derive(Clone, serde::Deserialize)]
 pub(super) struct ReferenceImage {
+    // Only loose images can be addressed by material. Instances use the
+    // editable owner in the current context, exactly like closed geometry.
+    #[serde(skip)]
+    pub(super) owner: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub(super) source: Option<formo_core::model::textures::Reference>,
@@ -62,6 +66,7 @@ fn reference_image_fits_view_and_has_upright_uvs_without_editable_faces() {
         reference_images: vec![ReferenceImage {
             #[cfg(not(target_arch = "wasm32"))]
             source: None,
+            owner: None,
             texture: "asset".into(),
             snap: true,
             corners: [[1., 2., 3.], [5., 2., 3.], [5., 2., 5.], [1., 2., 5.]],
@@ -565,7 +570,7 @@ impl SurfaceDraws {
         let images: Vec<_> = geometry.reference_images.iter().enumerate()
             .filter(|(_, image)| self.textures.contains_key(&image.texture))
             .map(|(index, image)| {
-                let vertices = if let Some((_, corners)) = preview.filter(|(i, _)| *i == index) {
+                let vertices = if let Some(&corners) = preview.as_ref().and_then(|drafts| drafts.get(&index)) {
                     ReferenceImage { corners, ..image.clone() }.vertices()
                 } else {
                     image.vertices()

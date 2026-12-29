@@ -62,6 +62,28 @@ pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool) {
 }
 
 impl Geometry {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn box_references(
+        &self, frame: Frame, viewport: Rect, area: Rect, crossing: bool,
+    ) -> Vec<formo_core::model::textures::Reference> {
+        self.reference_images.iter().filter_map(|image| {
+            let row = image.source.as_ref().filter(|row| !row.locked)?;
+            let points = image.corners.map(Vec3::from_array);
+            let projected = points.map(|p| frame.screen(viewport, p));
+            let hit = if crossing {
+                // A small crossing window can be completely inside the raster.
+                let [a, b, c, d] = points;
+                let ray = frame.ray(viewport, area.center());
+                ray.triangle([a, b, c]).or_else(|| ray.triangle([a, c, d])).is_some()
+                    || (0..4).any(|i| matches!((projected[i], projected[(i+1)%4]),
+                        (Some(a), Some(b)) if clip_segment(area, a, b).is_some()))
+            } else {
+                projected.iter().all(|p| p.is_some_and(|p| area.contains(p)))
+            };
+            hit.then(|| row.clone())
+        }).collect()
+    }
+
     pub(super) fn box_select(
         &self,
         frame: Frame,
@@ -108,6 +130,13 @@ impl Geometry {
             }
             if let Some(id) = edge.object.as_deref() {
                 visit(id, &edge.points, true);
+            }
+        }
+        for image in &self.reference_images {
+            if let Some(id) = image.owner.as_deref() {
+                for i in 0..4 {
+                    visit(id, &[image.corners[i], image.corners[(i + 1) % 4]], true);
+                }
             }
         }
         for (id, loops) in &self.face_outlines {
@@ -168,6 +197,17 @@ impl Geometry {
         let start = basis.transpose() * o;
         let end = start + glam::DVec3::new(u.length(), v.length(), 0.);
         (Bounds { min: start.as_vec3(), max: end.as_vec3() }, basis.as_mat3())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn picture_box_scale_at(
+        bounds: formo_core::model::textures::ReferenceBox, grip: ScaleGrip, cursor: CursorProjection,
+        about_center: bool, uniform: bool,
+    ) -> Option<[f32; 3]> {
+        let fixed = glam::DVec3::from(bounds.pivot(grip.fractions(about_center)));
+        let arm = glam::DVec3::from(bounds.spans()) * glam::DVec3::from(grip.direction.map(f64::from))
+            * if about_center { 0.5 } else { 1. };
+        relative_scale(grip, cursor, fixed, arm, about_center, uniform)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -248,7 +288,10 @@ impl Geometry {
                     .filter(|e| !e.soft && (wanted(e.id.as_deref()) || wanted(e.object.as_deref())))
                     .flat_map(|e| e.points),
             );
-        bounds_of(points.map(|p| inverse * Vec3::from_array(p)))
+        let pictures = self.reference_images.iter()
+            .filter(|image| wanted(image.owner.as_deref()))
+            .flat_map(|image| image.corners);
+        bounds_of(points.chain(pictures).map(|p| inverse * Vec3::from_array(p)))
     }
 }
 

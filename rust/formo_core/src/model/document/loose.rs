@@ -379,7 +379,8 @@ impl Document {
     }
 
     pub(super) fn loose(&self, o: &Object, mesh: &Mesh) -> bool {
-        o.prototype_id.is_none() && !self.shared.contains_key(&o.id) && self.editable_leaf(o, mesh)
+        mesh.pictures().is_none() && o.prototype_id.is_none()
+            && !self.shared.contains_key(&o.id) && self.editable_leaf(o, mesh)
     }
 
     pub(super) fn editable_leaf(&self, o: &Object, mesh: &Mesh) -> bool {
@@ -390,6 +391,7 @@ impl Document {
             && o.child_count == 0
             && !blocked(o.layer.as_deref().unwrap_or(DEFAULT_LAYER))
             && !blocked(DEFAULT_LAYER)
+            && mesh.pictures().is_none_or(|images| images.iter().all(|p| !blocked(&p.layer)))
             && mesh
                 .attributes()
                 .is_none_or(|a| !attributes::assigned_layers(a).any(blocked))

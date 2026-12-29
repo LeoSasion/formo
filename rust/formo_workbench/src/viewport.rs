@@ -811,6 +811,8 @@ pub struct ViewportResponse {
     pub(crate) texture_context: Option<TextureContext>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) reference_pick: Option<(String, formo_core::model::textures::Reference)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) box_references: Vec<formo_core::model::textures::Reference>,
     pub(crate) texture_pointer: Option<TexturePointer>,
 }
 
@@ -1333,11 +1335,11 @@ pub(crate) use arc::{ArcStart, Corner as ArcCornerPick};
 mod feedback;
 pub(crate) use feedback::set_typed_value;
 
-type ImagePreview = (usize, [[f32; 3]; 4]);
+type ImagePreview = Arc<std::collections::BTreeMap<usize, [[f32; 3]; 4]>>;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct ReferenceMotion {
-    pub material: Option<String>,
+    pub materials: Vec<String>,
     pub start: Option<PlaneAnchor>,
     pub target: Option<PlaneAnchor>,
     pub turn: Option<(PlaneAnchor, f64)>,
@@ -2210,13 +2212,23 @@ impl Viewport {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn loose_images(&self) -> impl Iterator<Item = &formo_core::model::textures::Reference> {
+        self.geometry.reference_images.iter().filter_map(|im| im.source.as_ref())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn contains_picture(&self, id: &str) -> bool {
+        self.geometry.reference_images.iter().any(|im| im.owner.as_deref() == Some(id))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn reference_at(&self, pointer: Pos2) -> Option<formo_core::model::textures::Reference> {
         let rect = self.last_rect;
         if !rect.contains(pointer) || self.geometry.reference_images.is_empty() {
             return None;
         }
-        let ray = self.camera.frame(rect, self.geometry.bounds).ray(rect, pointer);
-        self.geometry.reference_under(ray)?.source.clone()
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        self.geometry.reference_under(CursorProjection { frame, rect, pointer })?.source.clone()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2243,6 +2255,15 @@ impl Viewport {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn picture_box<'a>(
+        &self, names: impl Iterator<Item = &'a str>,
+    ) -> Option<formo_core::model::textures::ReferenceBox> {
+        let rows = names.map(|name| self.visible_reference(name).map(|(_, row)| row))
+            .collect::<Option<Vec<_>>>()?;
+        formo_core::model::textures::ReferenceBox::from_images(rows)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn resized_reference(&self, material: &str, width: f64) -> Option<(f64, bool)> {
         let (texture, row) = self.visible_reference(material)?;
         let pixels = self.geometry.textures.get(texture)?.tile.as_ref()?.pixels;
@@ -2257,7 +2278,7 @@ impl Viewport {
         }) else { return };
         let rect = self.last_rect;
         draw_path(&painter.with_clip_rect(rect), self.camera.frame(rect, self.geometry.bounds),
-            rect, self.image_preview.filter(|(i, _)| *i == index).map_or(image.corners, |(_, c)| c)
+            rect, self.image_preview.as_ref().and_then(|images| images.get(&index)).copied().unwrap_or(image.corners)
                 .map(Vec3::from_array), true, Stroke::new(2_f32, MARKER));
     }
 
@@ -2614,13 +2635,25 @@ impl Viewport {
             &[][..]
         } else { selection };
         #[cfg(not(target_arch = "wasm32"))]
-        let scale_picture = self.reference_motion.as_ref()
+        let scale_names = self.reference_motion.as_ref()
             .filter(|_| matches!(tool, ViewportTool::Scale { .. }))
-            .and_then(|m| m.material.as_deref())
-            .and_then(|name| self.visible_reference(name))
-            .map(|(_, row)| row.clone());
+            .map(|m| m.materials.as_slice()).unwrap_or_default();
         #[cfg(not(target_arch = "wasm32"))]
-        let picture_cage = scale_picture.as_ref().map(Geometry::picture_bounds);
+        let scale_picture = match scale_names {
+            [name] => self.visible_reference(name).map(|(_, row)| row.clone()),
+            _ => None,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let picture_box = (scale_names.len() > 1)
+            .then(|| self.picture_box(scale_names.iter().map(String::as_str))).flatten();
+        #[cfg(not(target_arch = "wasm32"))]
+        let picture_cage = scale_picture.as_ref().map(Geometry::picture_bounds).or_else(|| {
+            let bounds = picture_box?;
+            Some((Bounds {
+                min: glam::DVec3::from(bounds.min).as_vec3(),
+                max: glam::DVec3::from(bounds.max).as_vec3(),
+            }, Mat3::IDENTITY))
+        });
         #[cfg(target_arch = "wasm32")]
         let picture_cage: Option<(Bounds, Mat3)> = None;
         let scale_cage = matches!(
@@ -3060,14 +3093,14 @@ impl Viewport {
         #[cfg(not(target_arch = "wasm32"))]
         let image_base = self.reference_motion.as_ref().filter(|_| matches!(tool, ViewportTool::Move(None) | ViewportTool::Rotate { center: None, .. }))
             .and_then(|motion| {
-                if let Some(name) = &motion.material {
+                if let Some(name) = motion.materials.first() {
                     return self.geometry.reference_images.iter().find(|im| im.source.as_ref().is_some_and(|r| &r.material == name));
                 }
                 if self.geometry.reference_images.is_empty() { return None; }
                 // A dragged Q axis belongs to the press, even when the release
                 // lands on another object.
                 let pointer = if transform_drag { press_point } else { dial_press.or(click_position).or(interaction) }?;
-                self.geometry.reference_under(frame.ray(rect, pointer))
+                self.geometry.reference_under(CursorProjection { frame, rect, pointer })
             });
         #[cfg(not(target_arch = "wasm32"))]
         let grabbing_image = image_base.is_some();
@@ -3721,7 +3754,7 @@ impl Viewport {
         let mut scale_factor = None;
         let mut scale_release = false;
         #[cfg(not(target_arch = "wasm32"))]
-        let mut scaled_image = None;
+        let mut scale_drafts = None;
         let mut cage_overlay = None;
         #[cfg(not(target_arch = "wasm32"))]
         let mut turn = None;
@@ -3796,6 +3829,10 @@ impl Viewport {
                 if let Some(row) = &scale_picture {
                     return Geometry::picture_scale_at(row, handle, cursor, about_center, uniform);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(bounds) = picture_box {
+                    return Geometry::picture_box_scale_at(bounds, handle, cursor, about_center, uniform);
+                }
                 self.geometry.scale_at(selection, handle, cursor, about_center, uniform)
             });
             scale_release = release.is_some() && (dragged || quick_drag)
@@ -3810,12 +3847,22 @@ impl Viewport {
                     && (grip.is_some() || primary_down || scale_release)
             }));
             #[cfg(not(target_arch = "wasm32"))]
-            let active = if let Some(row) = &scale_picture {
+            let active = if picture_cage.is_some() {
                 active.filter(|(handle, values)| {
-                    let [x,y,_] = handle.fractions(about_center);
-                    let [u,v,_] = values.map(f64::from);
-                    scaled_image = row.scaled([x,y], [u,v]).ok().map(|draft| draft.corners());
-                    scaled_image.is_some()
+                    let anchor = handle.fractions(about_center);
+                    let factors = values.map(f64::from);
+                    let Some(motion) = self.reference_motion.as_ref() else { return false };
+                    scale_drafts = motion.materials.iter().map(|name| {
+                        let (index, row) = self.geometry.reference_images.iter().enumerate()
+                            .find_map(|(i, im)| Some((i, im.source.as_ref().filter(|r| r.material == *name)?)))?;
+                        let draft = if let Some(bounds) = picture_box {
+                            bounds.scaled(row, anchor, factors)
+                        } else {
+                            row.scaled([anchor[0],anchor[1]], [factors[0],factors[1]])
+                        }.ok()?;
+                        Some((index, draft.corners()))
+                    }).collect::<Option<std::collections::BTreeMap<_,_>>>();
+                    scale_drafts.is_some()
                 })
             } else { active };
             if picture_cage.is_none() {
@@ -3837,23 +3884,34 @@ impl Viewport {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.image_preview = self.reference_motion.as_ref().filter(|_| !copy || picture_cage.is_some()).and_then(|motion| {
-                let name = motion.material.as_deref().or_else(|| Some(image_base?.source.as_ref()?.material.as_str()))?;
-                self.geometry.reference_images.iter().enumerate().find_map(|(index, image)| {
-                    let row = image.source.as_ref().filter(|row| row.material == name)?;
-                    if picture_cage.is_some() {
-                        return Some((index, scaled_image?));
-                    }
-                    let tile = self.geometry.textures.get(&image.texture)?.tile.as_ref()?;
-                    let draft = if let ViewportTool::Rotate { .. } = tool {
-                        let (center, degrees) = turn.or(motion.turn)?;
-                        row.rotated(center.position, formo_api::RotationAxis::Direction(center.normal), degrees, tile).ok()?
-                    } else {
-                        let start = motion.start.or_else(|| drag_anchor.as_ref().map(|(_, p)| *p))?;
-                        let end = anchor.or_else(|| point.map(Into::into)).or(motion.target)?;
-                        row.translated(self.linked_delta(start, end).to_array(), tile)?
+                if picture_cage.is_some() { return scale_drafts.map(Arc::new); }
+                let images = &self.geometry.reference_images;
+                let mut drafts = std::collections::BTreeMap::new();
+                let mut add = |name: &str| {
+                    let (index, image) = images.iter().enumerate()
+                        .find(|(_, im)| im.source.as_ref().is_some_and(|r| r.material == name))?;
+                    let row = image.source.as_ref()?;
+                    let corners = {
+                        let tile = self.geometry.textures.get(&image.texture)?.tile.as_ref()?;
+                        let draft = if let ViewportTool::Rotate { .. } = tool {
+                            let (center, degrees) = turn.or(motion.turn)?;
+                            row.rotated(center.position, formo_api::RotationAxis::Direction(center.normal), degrees, tile).ok()?
+                        } else {
+                            let start = motion.start.or_else(|| drag_anchor.as_ref().map(|(_, p)| *p))?;
+                            let end = anchor.or_else(|| point.map(Into::into)).or(motion.target)?;
+                            row.translated(self.linked_delta(start, end).to_array(), tile)?
+                        };
+                        draft.corners()
                     };
-                    Some((index, draft.corners()))
-                })
+                    drafts.insert(index, corners);
+                    Some(())
+                };
+                if motion.materials.is_empty() {
+                    add(&image_base?.source.as_ref()?.material)?;
+                } else {
+                    for name in &motion.materials { add(name)?; }
+                }
+                Some(Arc::new(drafts))
             });
         }
         if grabbing_image || self.image_preview.is_some() || rotation_outline.is_some() || (!selected_guides.is_empty() && selection.is_empty()) {
@@ -3872,6 +3930,14 @@ impl Viewport {
             );
         } else if input_allowed && matches!(tool, ViewportTool::Scale { .. }) {
             *preview = None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.image_preview.is_none() && let Some(p) = preview.as_ref().filter(|p| !p.copy) {
+            let pictures: std::collections::BTreeMap<_, _> = self.geometry.reference_images.iter().enumerate()
+                .filter(|(_, im)| im.owner.as_ref().is_some_and(|id| p.ids.contains(id)))
+                .map(|(i, im)| (i, im.corners.map(|v| p.matrix.transform_point3(Vec3::from_array(v)).to_array())))
+                .collect();
+            if !pictures.is_empty() { self.image_preview = Some(Arc::new(pictures)); }
         }
         let mut uniform = Uniform::view(frame, display, selected_index, photo.is_some());
         if self.geometry.modeling_aids.selected_explicit {
@@ -3905,9 +3971,21 @@ impl Viewport {
             photo.as_ref(),
             preview.as_ref(),
             part.filter(|p|p.partial()),
-            self.image_preview,
+            self.image_preview.clone(),
             contour_groups,
         );
+        for image in &self.geometry.reference_images {
+            let Some(owner) = &image.owner else { continue };
+            let points = image.corners.map(Vec3::from_array);
+            let stroke = Stroke::new(2_f32, MARKER);
+            let moving = preview.as_ref().filter(|p| p.ids.contains(owner));
+            if selection.contains(owner) && moving.is_none_or(|p| p.copy) {
+                draw_path(&painter, frame, rect, points, true, stroke);
+            }
+            if let Some(p) = moving {
+                draw_path(&painter, frame, rect, points.map(|v| p.matrix.transform_point3(v)), true, stroke);
+            }
+        }
         if let (Some(outline), Some(matrix)) = (rotation_outline, matrix) {
             let line = |edge| draw_path(&painter, frame, rect, edge, false, Stroke::new(1.8_f32, MARKER));
             if copy || part.is_none() || cfg!(target_arch = "wasm32") {
@@ -4285,6 +4363,8 @@ impl Viewport {
         let mut box_guides = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
         let mut box_parts = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut box_references = Vec::new();
         #[cfg_attr(target_arch = "wasm32",allow(unused_mut))]
         let mut box_leaders = Vec::new();
         #[cfg_attr(target_arch="wasm32",allow(unused_mut))]
@@ -4320,6 +4400,10 @@ impl Viewport {
                         box_guides=self.geometry.box_guides(frame,rect,area,crossing);
                         box_leaders = self.geometry.box_leaders(frame, rect, area, crossing);
                         box_dimensions=self.geometry.box_dimensions(frame,rect,area,crossing);
+                        if owners.is_empty() && pick.is_none() && box_guides.is_empty()
+                            && box_leaders.is_empty() && box_dimensions.is_empty() {
+                            box_references = self.geometry.box_references(frame, rect, area, crossing);
+                        }
                         box_parts=if owners.is_empty() && pick.is_none() && (mods.ctrl || mods.shift) {
                             Some(BoundaryPick::Guides(std::mem::take(&mut box_guides)))
                         } else {
@@ -4681,7 +4765,7 @@ impl Viewport {
             && box_hits.is_none() && !matches!(boundary_pick, Some(BoundaryPick::Linked(_, _)))
             && !self.geometry.reference_images.is_empty()
         {
-            ray.and_then(|ray| self.geometry.reference_under(ray))
+            projection.and_then(|cursor| self.geometry.reference_under(cursor))
                 .and_then(|image| Some((image.texture.clone(), image.source.clone()?)))
         } else {
             None
@@ -4711,8 +4795,8 @@ impl Viewport {
             ray.and_then(|ray| {
                 let face = self.geometry.first_hit(ray);
                 if let Some((_, image)) = self.geometry.front_image(ray, face.map(|p| p.0), face.is_some())
-                    && let Some(source) = &image.source
                 {
+                    let Some(source) = &image.source else { return Some(BoundaryPick::Blocked) };
                     reference_pick = Some((image.texture.clone(), source.clone()));
                     return Some(BoundaryPick::Blocked);
                 }
@@ -4924,6 +5008,8 @@ impl Viewport {
             texture_context,
             #[cfg(not(target_arch = "wasm32"))]
             reference_pick,
+            #[cfg(not(target_arch = "wasm32"))]
+            box_references,
             texture_pointer,
         }
     }
@@ -6864,6 +6950,8 @@ impl Geometry {
         if self.drawing_frame.is_some() || !self.pick_sources.is_empty() {
             let target = if let Some(edge) = self.pick_outline(cursor) {
                 edge.selection_id()
+            } else if let Some(owner) = self.picture_owner(cursor.ray()) {
+                Some(owner.to_owned())
             } else if let Some((_, face)) = self.first_hit(cursor.ray()) {
                 face.object.clone()
             } else {
@@ -6886,7 +6974,8 @@ impl Geometry {
             // A locked outline consumes the hit, just like a locked face.
             return edge.selection_id();
         }
-        self.pick(ray?)
+        let ray = ray?;
+        self.picture_owner(ray).map(str::to_owned).or_else(|| self.pick(ray))
     }
 
     fn pick(&self, ray: Ray) -> Option<String> {
@@ -7505,6 +7594,8 @@ impl Geometry {
                 options.intersection,
                 options.edge,
             ),
+            #[cfg(not(target_arch = "wasm32"))]
+            EdgePick::Linked(options) => (None, options.endpoint, options.midpoint, options.intersection, options.edge),
             EdgePick::Snap(plane) => (plane, true, false, false, true),
             _ => (None, false, false, false, true),
         };
@@ -8226,6 +8317,10 @@ impl CursorProjection {
 enum EdgePick {
     #[cfg(not(target_arch = "wasm32"))]
     LocalEdge,
+    // Model selection keeps endpoint and midpoint inference but excludes
+    // reference borders, which can coincide with a real traced edge.
+    #[cfg(not(target_arch = "wasm32"))]
+    Linked(InferenceOptions),
     Snap(Option<ConstructionPoint>),
     Construction(Option<ConstructionPoint>, InferenceOptions),
     Reference(Option<ConstructionPoint>, InferenceOptions),
@@ -9900,7 +9995,7 @@ impl egui_wgpu::CallbackTrait for Paint {
             Some(shared_faces),
             self.part.as_ref(),
         );
-        gpu.surfaces.preview_images(device, queue, &self.geometry, self.image_preview);
+        gpu.surfaces.preview_images(device, queue, &self.geometry, self.image_preview.clone());
         if !self.contour_groups.is_empty() {
             let mut contours = gpu
                 .contours

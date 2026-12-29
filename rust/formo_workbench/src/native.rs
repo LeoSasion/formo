@@ -176,6 +176,18 @@ pub(crate) enum Job {
         name: String,
         layers: Vec<String>,
     },
+    ReleasePicture { session: String, base: String, id: String },
+    ConfirmedImageRemoval {
+        session: String,
+        base: String,
+        materials: Vec<String>,
+        unlock: bool,
+    },
+    ConfirmedImageExplosion {
+        session: String,
+        base: String,
+        materials: Vec<String>,
+    },
     ConfirmedTextureRemoval {
         session: String,
         base: String,
@@ -1140,6 +1152,35 @@ impl Projects {
                 let mut request = Request::new(formo_api::Action::Apply);
                 request.base = Some(base);
                 request.steps.push(formo_api::Step::RemoveLin { name, layers });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ReleasePicture { session, base, id } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::UngroupReferenceImage { id });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedImageRemoval { session, base, materials, unlock } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(match materials.as_slice() {
+                    [one] => formo_api::Step::RemoveReferenceImage { material: one.clone(), unlock },
+                    _ if unlock => return Err("请逐张核对并解锁图片。".into()),
+                    _ => formo_api::Step::RemoveReferenceImages { materials },
+                });
+                let mut snapshot = self.run_editor_request(session, request, true, &[])?;
+                // A locked picture's context menu can also target the face underneath.
+                // Removing just the placement preserves all mesh occurrence indices.
+                snapshot.preserves_parts = true;
+                return Ok(snapshot);
+            }
+            Job::ConfirmedImageExplosion { session, base, materials } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(match materials.as_slice() {
+                    [one] => formo_api::Step::ExplodeReferenceImage { material: one.clone() },
+                    _ => formo_api::Step::ExplodeReferenceImages { materials },
+                });
                 return self.run_editor_request(session, request, true, &[]);
             }
             Job::ConfirmedTextureRemoval {

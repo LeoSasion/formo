@@ -142,7 +142,7 @@ pub(super) struct LocalEdit {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) enum RotationTarget {
     Parts(RotationSelection),
-    Image(Box<super::reference_image::SelectedReference>),
+    Image(Vec<super::reference_image::SelectedReference>),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -213,9 +213,15 @@ pub(super) struct SegmentInput {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
+pub(super) enum ScaleTarget {
+    Object(String),
+    Pictures(Vec<String>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
 pub(super) struct ScaleInput {
-    pub image: bool,
-    pub id: String,
+    pub target: ScaleTarget,
     pub grip: ScaleGrip,
     pub uniform: bool,
     pub spans: [f64; 3],
@@ -325,6 +331,8 @@ pub(super) enum Gesture {
     ScaleCommitted,
     #[cfg(not(target_arch = "wasm32"))]
     ReferenceUnlocked(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    PictureReleased(std::collections::HashSet<String>),
     ProfileCommitted(DrawnProfile, Option<usize>),
     CopyCommitted(super::ArraySeed),
     PickLinked,
@@ -364,7 +372,7 @@ pub(super) enum Gesture {
         grip: ScaleGrip,
         source: Option<LocalEdit>,
         #[cfg(not(target_arch = "wasm32"))]
-        image: Option<Box<super::reference_image::SelectedReference>>,
+        image: Option<Vec<super::reference_image::SelectedReference>>,
     },
     Offset {
         id: String,
@@ -954,6 +962,21 @@ impl Workbench {
         if self.tool == Tool::Erase && !response.erase_ids.is_empty() {
             self.edit(ctx, json!({ "op": "erase", "ids": response.erase_ids, "mode": response.erase_mode }));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Select && self.edit_path.is_empty() {
+            let mods = ctx.input(|i| i.modifiers);
+            if !response.box_references.is_empty() {
+                self.select_references(&response.box_references, mods);
+                return;
+            }
+            if (mods.ctrl || mods.shift) && !self.reference_selection().is_empty()
+                && (response.clicked || response.box_hits.is_some() || response.boundary_pick.is_some())
+                && response.reference_pick.is_none()
+            {
+                // Keep pictures selected on an empty modifier click or an unsupported mixed selection.
+                return;
+            }
+        }
         if let Some(hits) = response.box_hits {
             self.group_click = None;
             let mods = ctx.input(|i| i.modifiers);
@@ -1413,9 +1436,11 @@ impl Workbench {
                         };
                     } else {
                         #[cfg(not(target_arch = "wasm32"))]
-                        if let Some(pick) = self.current_reference().filter(|p| self.can_edit_reference(p)) {
+                        if !self.reference_selection().is_empty()
+                            && self.reference_selection().iter().all(|p| self.can_edit_reference(p))
+                        {
                             self.gesture = Gesture::Scale {
-                                grip, source: None, image: Some(Box::new(pick.clone())),
+                                grip, source: None, image: Some(self.reference_selection().to_vec()),
                             };
                         }
                     }
@@ -1590,7 +1615,7 @@ impl Workbench {
 
     pub(super) fn apply_scale(&mut self, ctx: &Context, grip: ScaleGrip, factor: [f64; 3]) {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.current_reference().is_some() || matches!(self.gesture, Gesture::Scale { image: Some(_), .. }) {
+        if !self.reference_selection().is_empty() || matches!(self.gesture, Gesture::Scale { image: Some(_), .. }) {
             return self.scale_reference(ctx, grip, factor);
         }
         let native = self.is_native();
@@ -1651,8 +1676,7 @@ impl Workbench {
         {
             let id = self.selected[0].clone();
             let profile = DrawnProfile::Scale(Box::new(ScaleInput {
-                image: false,
-                id,
+                target: ScaleTarget::Object(id),
                 grip,
                 spans,
                 uniform: self.scale_uniform,
@@ -3628,6 +3652,34 @@ impl Workbench {
             .into();
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if self.reference_selection().len() > 1 {
+            let images = self.reference_selection();
+            let hint = if images.iter().any(|p| !self.can_edit_reference(p)) {
+                self.t("A selected image is on a locked layer.", "所选图片中有图片位于锁定图层。")
+            } else if matches!(self.tool, Tool::Move | Tool::Rotate) && self.alternate_mode {
+                self.t("Turn off copy mode to transform images.", "请关闭复制模式再变换图片。")
+            } else if self.tool == Tool::Rotate {
+                match self.gesture {
+                    Gesture::Rotate { arm: Some(_), .. } => self.t("Pick the final direction or enter an angle.", "指定旋转方向或输入角度。"),
+                    Gesture::Rotate { .. } => self.t("Pick a starting direction.", "指定起始方向。"),
+                    _ => self.t("Pick a shared center or drag to set the axis.", "指定共同旋转中心，或拖动设置转轴。"),
+                }
+            } else if self.tool == Tool::Scale {
+                if matches!(self.gesture, Gesture::Scale { .. }) {
+                    self.t("Pick a destination or enter a factor or total length.", "指定目标点，或输入倍率或整体长度。")
+                } else {
+                    self.t("Drag a shared grip. Ctrl toggles center. Shift toggles uniform.", "拖动共同缩放框。Ctrl 切换中心，Shift 切换等比。")
+                }
+            } else if matches!(self.gesture, Gesture::MoveReference { .. }) {
+                self.t("Pick the destination or enter a distance. Esc cancels.", "指定目标点或输入距离，Esc 取消移动。")
+            } else if self.tool == Tool::Move {
+                self.t("Pick a base point or drag to move the selection.", "指定基点或拖动选中的图片。")
+            } else {
+                self.t("M moves, Q rotates, S scales. Esc deselects.", "M 移动，Q 旋转，S 缩放，Esc 取消选择。")
+            };
+            return format!("{} {}   {hint}", images.len(), self.t("images", "张图片"));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(image) = self.current_reference() {
             let hint = if self.tool == Tool::Rotate && self.can_edit_reference(image) {
                 if self.alternate_mode {
@@ -3656,7 +3708,7 @@ impl Workbench {
                     self.t("Pick a base point or drag the image.", "指定基点或拖动图片。")
                 }
             } else if self.can_edit_reference(image) {
-                self.t("Right-click to change size or opacity. Esc deselects.", "右键调整尺寸或不透明度，Esc 取消选择。")
+                self.t("Right-click for image options. Delete reviews removal. Esc deselects.", "右键查看图片选项，Delete 核对删除，Esc 取消选择。")
             } else {
                 self.t("Image on a locked layer.", "图片所在图层已锁定。")
             };

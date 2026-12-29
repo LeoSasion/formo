@@ -61,6 +61,14 @@ impl<H: Host> Batch<'_, H> {
     }
 
     fn stage_edit(&mut self, before: Object, edit: &ObjectEdit, index: usize) -> Result<&Object> {
+        if matches!(edit, ObjectEdit::Translate { .. } | ObjectEdit::Mirror { .. }
+            | ObjectEdit::RotateZ { .. } | ObjectEdit::Rotate { .. })
+        {
+            let owner = before.prototype_id.as_deref().unwrap_or(&before.id);
+            if let Some(images) = self.host.pictures(owner) {
+                for image in images { self.writable_layer(&image.layer)?; }
+            }
+        }
         let mut after = before.clone();
         let scale = self.scale;
         match edit {

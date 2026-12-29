@@ -25,7 +25,7 @@ type Reply = Result<Option<(Upload, String)>, String>;
 #[derive(Default)]
 pub(super) struct ReferenceImage {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) selected: Option<SelectedReference>,
+    pub(super) selected: Vec<SelectedReference>,
     request: Option<mpsc::Receiver<Reply>>,
     #[cfg(not(target_arch = "wasm32"))]
     native_base: Option<String>,
@@ -39,6 +39,14 @@ pub(super) struct ReferenceImage {
 pub(super) enum Property {
     Size,
     Opacity,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(super) enum Decision {
+    Explode,
+    Delete,
+    UnlockAndDelete,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,40 +65,62 @@ pub(super) struct SelectedReference {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Workbench {
-    pub(super) fn current_reference(&self) -> Option<&SelectedReference> {
-        self.reference_image.selected.as_ref().filter(|pick| {
-            matches!(self.tool, Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale) && self.edit_path.is_empty()
-                && self.session.as_ref() == Some(&pick.session)
+    pub(super) fn reference_selection(&self) -> &[SelectedReference] {
+        let rows = &self.reference_image.selected;
+        if self.edit_path.is_empty()
+            && matches!(self.tool, Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale)
+            && rows.iter().all(|pick| self.session.as_ref() == Some(&pick.session)
                 && self.modeling.revision() == Some(pick.revision.as_str())
                 && self.viewport.visible_reference(&pick.material).is_some_and(|(key, row)| {
-                    !row.locked && key == pick.texture && row.layer == pick.layer && row.opacity == pick.opacity && row.origin == pick.origin && [row.u, row.v] == pick.axes
-                })
-        })
+                    !row.locked && key == pick.texture && row.layer == pick.layer && row.opacity == pick.opacity
+                        && row.origin == pick.origin && [row.u, row.v] == pick.axes
+                }))
+        {
+            rows
+        } else {
+            &[]
+        }
+    }
+
+    // Property dialogs, deletion and other single-image commands never
+    // implicitly narrow a selection to its first picture.
+    pub(super) fn current_reference(&self) -> Option<&SelectedReference> {
+        match self.reference_selection() {
+            [one] => Some(one),
+            _ => None,
+        }
     }
 
     pub(super) fn select_reference(&mut self, row: &formo_core::model::textures::Reference, modifiers: egui::Modifiers) {
-        if row.locked || self.busy || !self.edit_path.is_empty() || !matches!(self.tool, Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale) {
+        self.select_references(std::slice::from_ref(row), modifiers);
+    }
+
+    pub(super) fn select_references(&mut self, rows: &[formo_core::model::textures::Reference], modifiers: egui::Modifiers) {
+        if self.busy || !self.edit_path.is_empty() || !matches!(self.tool, Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale) {
             return;
         }
-        let same = self.current_reference().is_some_and(|p| p.material == row.material);
-        if (modifiers.ctrl || modifiers.shift) && !same
-            && (!self.selected.is_empty() || !self.selected_guides.is_empty() || self.current_reference().is_some())
-        {
+        let combine = self.tool == Tool::Select && (modifiers.ctrl || modifiers.shift);
+        if combine && (!self.selected.is_empty() || !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
+            || !self.annotations.selected_labels.is_empty() || !self.annotations.selected_dimensions.is_empty()
+            || self.annotations.selected_plane.is_some()) {
             return;
         }
-        if modifiers.ctrl && modifiers.shift && !same {
-            return;
+        let mut next = if combine { self.reference_selection().to_vec() } else { Vec::new() };
+        for row in rows {
+            if row.locked { return; }
+            if let Some(i) = next.iter().position(|p| p.material == row.material) {
+                if modifiers.shift { next.remove(i); }
+            } else if !(combine && modifiers.ctrl && modifiers.shift) {
+                let Some(pick) = self.bind_reference(row) else { return };
+                next.push(pick);
+            }
         }
-        // A direct M or Q grab is offered only to an empty selection. Starting a
-        // selection change here would also discard the captured mouse press.
+        // Direct M and Q grabs must keep the captured press.
         if matches!(self.tool, Tool::Select | Tool::Scale) {
             self.select(None, egui::Modifiers::NONE);
         }
         self.group_click = None;
-        if same && modifiers.shift {
-            return;
-        }
-        self.reference_image.selected = self.bind_reference(row);
+        self.reference_image.selected = next;
     }
 
     fn bind_reference(&self, row: &formo_core::model::textures::Reference) -> Option<SelectedReference> {
@@ -109,20 +139,22 @@ impl Workbench {
     }
 
     pub(super) fn refresh_reference_selection(&mut self) {
-        let Some(pick) = self.reference_image.selected.as_mut() else { return };
-        if self.session.as_ref() == Some(&pick.session)
-            && let Some(revision) = self.modeling.revision()
-            && let Some((key, row)) = self.viewport.visible_reference(&pick.material)
-            && !row.locked && key == pick.texture && row.layer == pick.layer && (row.opacity != pick.opacity || row.origin != pick.origin || [row.u, row.v] != pick.axes)
-        {
-            pick.origin = row.origin;
-            pick.axes = [row.u, row.v];
-            pick.size = row.size();
-            pick.opacity = row.opacity;
-            pick.revision = revision.to_owned();
-        } else {
-            self.reference_image.selected = None;
+        let previous = std::mem::take(&mut self.reference_image.selected);
+        let mut refreshed = Vec::with_capacity(previous.len());
+        let mut changed = false;
+        for pick in previous {
+            let Some((key, row)) = self.viewport.visible_reference(&pick.material) else { return };
+            if self.session.as_ref() != Some(&pick.session) || row.locked || key != pick.texture
+                || row.layer != pick.layer
+            {
+                return;
+            }
+            // A picture lying in the fixed plane of a shared grip can stay put.
+            changed |= row.opacity != pick.opacity || row.origin != pick.origin || [row.u, row.v] != pick.axes;
+            let Some(current) = self.bind_reference(row) else { return };
+            refreshed.push(current);
         }
+        if changed { self.reference_image.selected = refreshed; }
     }
 
     pub(super) fn can_edit_reference(&self, pick: &SelectedReference) -> bool {
@@ -135,11 +167,12 @@ impl Workbench {
             return false;
         }
         let Some((_, image)) = &response.reference_pick else { return false };
-        if self.current_reference().is_none() {
+        if self.reference_selection().is_empty() {
             self.select_reference(image, egui::Modifiers::NONE);
         }
-        let Some(pick) = self.current_reference().filter(|p| p.material == image.material) else { return true };
-        if !self.can_edit_reference(pick) {
+        let images = self.reference_selection();
+        let Some(pick) = images.first().filter(|p| p.material == image.material) else { return true };
+        if images.iter().any(|p| !self.can_edit_reference(p)) {
             self.error = Some(self.t("Image on a locked layer.", "图片所在图层已锁定。").into());
             return true;
         }
@@ -157,7 +190,7 @@ impl Workbench {
                 preview_angle: None,
                 outline: None,
                 section: None,
-                selection: Some(super::modeling_tools::RotationTarget::Image(Box::new(pick.clone()))),
+                selection: Some(super::modeling_tools::RotationTarget::Image(images.to_vec())),
             };
             self.array_seed = None;
             self.error = None;
@@ -178,32 +211,44 @@ impl Workbench {
         true
     }
 
+    pub(super) fn reference_spans(&self) -> Option<[f64; 3]> {
+        match self.reference_selection() {
+            [] => None,
+            [one] => Some([one.size[0], one.size[1], 0.]),
+            images => Some(self.viewport.picture_box(images.iter().map(|p| p.material.as_str()))?.spans()),
+        }
+    }
+
     pub(super) fn scale_reference(
-        &mut self, ctx: &Context, grip: crate::viewport::ScaleGrip, [u, v, _]: [f64; 3],
+        &mut self, ctx: &Context, grip: crate::viewport::ScaleGrip, factors: [f64; 3],
     ) {
-        let Some(pick) = self.current_reference().filter(|pick| {
-            self.can_edit_reference(pick) && self.selected.is_empty()
-                && self.hidden_selection.is_empty() && self.selected_guides.is_empty()
-                && match &self.gesture {
-                    super::Gesture::Idle => true,
-                    super::Gesture::Scale { image: Some(bound), .. } => bound.as_ref() == *pick,
-                    _ => false,
-                }
-        }) else {
+        let images = self.reference_selection();
+        let bound = match &self.gesture {
+            super::Gesture::Idle => true,
+            super::Gesture::Scale { image: Some(bound), .. } => bound == images,
+            _ => false,
+        };
+        let Some(spans) = self.reference_spans().filter(|_| bound && self.selected.is_empty()
+            && self.hidden_selection.is_empty() && self.selected_guides.is_empty()
+            && images.iter().all(|pick| self.can_edit_reference(pick))) else {
             self.cancel_transform();
-            self.error = Some(self.t("Pick the image again.", "请重新选取图片。").into());
+            self.error = Some(self.t("Pick the images again.", "请重新选取图片。").into());
             return;
         };
-        let [x, y, _] = grip.fractions(self.alternate_mode);
+        let anchor = grip.fractions(self.alternate_mode);
+        let pictures: Vec<_> = images.iter().map(|p| p.material.clone()).collect();
         let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(pick.revision.clone());
+        request.base = Some(images[0].revision.clone());
         request.unit = formo_api::Unit::M;
-        request.steps.push(formo_api::Step::ScaleReferenceImage {
-            material: pick.material.clone(), anchor: [x, y], factors: [u, v],
+        request.steps.push(if let [material] = pictures.as_slice() {
+            formo_api::Step::ScaleReferenceImage {
+                material: material.clone(), anchor: [anchor[0],anchor[1]], factors: [factors[0],factors[1]],
+            }
+        } else {
+            formo_api::Step::ScaleReferenceImages { materials: pictures.clone(), anchor, factors }
         });
         let spec = super::modeling_tools::ScaleInput {
-            image: true, id: pick.material.clone(), grip,
-            uniform: self.scale_uniform, spans: [pick.size[0], pick.size[1], 0.],
+            target: super::modeling_tools::ScaleTarget::Pictures(pictures), grip, uniform: self.scale_uniform, spans,
             original_scale: [1.; 3],
         };
         let profile = super::DrawnProfile::Scale(Box::new(spec));
@@ -212,13 +257,13 @@ impl Workbench {
     }
 
     pub(super) fn rotate_reference(
-        &mut self, ctx: &Context, image: Box<SelectedReference>, center: crate::viewport::PlaneAnchor, degrees: f64,
+        &mut self, ctx: &Context, images: Vec<SelectedReference>, center: crate::viewport::PlaneAnchor, degrees: f64,
     ) {
         if self.alternate_mode {
             self.error = Some(self.t("Image copying is unavailable. Turn off copy mode.", "暂不支持复制图片，请关闭复制模式。").into());
             return;
         }
-        if self.current_reference() != Some(image.as_ref()) || !self.can_edit_reference(&image)
+        if images.is_empty() || self.reference_selection() != images || images.iter().any(|p| !self.can_edit_reference(p))
             || !self.selected.is_empty() || !self.selected_guides.is_empty() || !self.hidden_selection.is_empty()
         {
             self.cancel_transform();
@@ -226,10 +271,10 @@ impl Workbench {
             return;
         }
         let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(image.revision);
+        request.base = Some(images[0].revision.clone());
         request.unit = formo_api::Unit::M;
-        request.steps.push(formo_api::Step::RotateReferenceImage {
-            material: image.material, pivot: center.position,
+        request.steps.push(formo_api::Step::RotateReferenceImages {
+            materials: images.into_iter().map(|p| p.material).collect(), pivot: center.position,
             axis: formo_api::RotationAxis::Direction(center.normal), degrees,
         });
         self.pending_gesture = Some(super::Gesture::Idle);
@@ -241,16 +286,19 @@ impl Workbench {
             self.error = Some(self.t("Image copying is unavailable. Turn off copy mode.", "暂不支持复制图片，请关闭复制模式。").into());
             return;
         }
-        let Some(pick) = self.current_reference().filter(|p| p.revision == revision && self.can_edit_reference(p)) else {
+        let images = self.reference_selection();
+        if images.is_empty() || images.iter().any(|p| p.revision != revision || !self.can_edit_reference(p)) {
             self.cancel_transform();
-            self.error = Some(self.t("Pick the image again.", "请重新选取图片。").into());
+            self.error = Some(self.t("Pick the images again.", "请重新选取图片。").into());
             return;
-        };
+        }
         if DVec3::from(delta).length() <= 0.0001 { return; }
         let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(pick.revision.clone());
+        request.base = Some(revision.to_owned());
         request.unit = formo_api::Unit::M;
-        request.steps.push(formo_api::Step::MoveReferenceImage { material: pick.material.clone(), delta });
+        request.steps.push(formo_api::Step::MoveReferenceImages {
+            materials: images.iter().map(|p| p.material.clone()).collect(), delta,
+        });
         self.pending_gesture = Some(super::Gesture::Idle);
         self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
     }
@@ -296,14 +344,17 @@ impl Workbench {
         response.ctx.data_mut(|d| d.insert_temp(response.id.with("unlock_image"), pick));
     }
 
+    fn locked_reference_matches(&self, pick: &SelectedReference) -> bool {
+        self.tool == Tool::Select && self.edit_path.is_empty() && self.can_edit_reference_property(pick)
+            && self.viewport.visible_reference(&pick.material).is_some_and(|(_, row)| {
+                row.locked && self.bind_reference(row).as_ref() == Some(pick)
+            })
+    }
+
     pub(super) fn unlock_image_menu(&mut self, ui: &mut Ui, id: egui::Id) -> bool {
         let Some(pick) = ui.data(|d| d.get_temp::<Option<SelectedReference>>(id.with("unlock_image"))).flatten()
         else { return false };
-        if self.tool != Tool::Select || !self.edit_path.is_empty() || !self.can_edit_reference_property(&pick)
-            || !self.viewport.visible_reference(&pick.material).is_some_and(|(_, row)| {
-                row.locked && self.bind_reference(row).as_ref() == Some(&pick)
-            })
-        {
+        if !self.locked_reference_matches(&pick) {
             return false;
         }
         let label = format!("{} · {}", self.t("Unlock image", "解锁图片"), pick.material);
@@ -313,6 +364,15 @@ impl Workbench {
         if button.clicked() {
             ui.close();
             self.set_reference_lock(ui.ctx(), pick, false);
+            return true;
+        }
+        let label = format!("{} · {}", self.t("Unlock and delete image…", "解锁并删除图片…"), pick.material);
+        let remove = crate::chrome::menu_row(ui, &label, "", false, true);
+        #[cfg(feature = "qa-benchmark")]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-locked-remove"), remove.rect.center()));
+        if remove.clicked() {
+            ui.close();
+            self.dialog = Some(super::actions::Dialog::ReviewReference(vec![pick], Decision::UnlockAndDelete));
             return true;
         }
         ui.separator();
@@ -327,6 +387,84 @@ impl Workbench {
         }
         request.steps.push(formo_api::Step::SetReferenceLock { material: pick.material, locked });
         self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
+    }
+
+    pub(super) fn request_reference_removal(&mut self) -> bool {
+        let rows = self.reference_selection();
+        if rows.is_empty() { return false; }
+        if rows.iter().all(|p| self.can_edit_reference_property(p)) {
+            self.dialog = Some(super::actions::Dialog::ReviewReference(rows.to_vec(), Decision::Delete));
+        }
+        true
+    }
+
+    pub(super) fn review_image_explosion(&mut self) {
+        let rows = self.reference_selection();
+        if !rows.is_empty() && rows.iter().all(|p| self.can_edit_reference_property(p)) {
+            self.dialog = Some(super::actions::Dialog::ReviewReference(rows.to_vec(), Decision::Explode));
+        }
+    }
+
+    pub(super) fn lock_reference_selection(&mut self, ctx: &Context) {
+        let rows = self.reference_selection();
+        if rows.is_empty() || !rows.iter().all(|p| self.can_edit_reference_property(p)) { return; }
+        if let [one] = rows { return self.set_reference_lock(ctx, one.clone(), true); }
+        let mut request = formo_api::Request::new(formo_api::Action::Apply);
+        request.base = Some(rows[0].revision.clone());
+        request.steps.push(formo_api::Step::LockReferenceImages {
+            materials: rows.iter().map(|p| p.material.clone()).collect(),
+        });
+        self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
+    }
+
+    pub(super) fn multi_reference_menu(&mut self, ui: &mut Ui) {
+        use super::Action;
+        for (action, _id) in [
+            (Action::Explode, "qa-ref-multi-explode"),
+            (Action::Lock, "qa-ref-multi-lock"),
+            (Action::Delete, "qa-ref-multi-remove"),
+        ] {
+            let label = if action == Action::Delete {
+                self.t("Delete images…", "删除多张图片…")
+            } else { action.label(self) };
+            let shortcut = self.shortcuts.label(action, ui.ctx());
+            let allowed = self.enabled(action, ui.ctx());
+            let response = crate::chrome::menu_row(ui, label, &shortcut, false, allowed);
+            #[cfg(feature = "qa-benchmark")]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(_id), response.rect.center()));
+            if allowed && response.clicked() {
+                ui.close();
+                self.run(ui.ctx(), action);
+                break;
+            }
+        }
+    }
+
+    pub(super) fn group_reference(&mut self, ctx: &Context, component: Option<String>) {
+        let images = self.reference_selection();
+        if images.is_empty() || !images.iter().all(|p| self.can_edit_reference_property(p)) { return; }
+        let mut request = formo_api::Request::new(formo_api::Action::Apply);
+        request.base = Some(images[0].revision.clone());
+        request.steps.push(formo_api::Step::GroupReferenceImages {
+            materials: images.iter().map(|p| p.material.clone()).collect(), component,
+        });
+        self.submit_native(ctx, request, api::Update::Edited { select_result: true, line: false });
+    }
+
+    pub(super) fn picture_to_release(&self) -> Option<&str> {
+        let [id] = self.selected.as_slice() else { return None };
+        (self.edit_path.is_empty() && self.viewport.contains_picture(id)
+            && !self.outliner_groups.iter().any(|g| g.parent.as_ref() == Some(id)))
+            .then_some(id.as_str())
+    }
+
+    pub(super) fn release_picture(&mut self, ctx: &Context) {
+        let (Some(id), Some(session), Some(base)) =
+            (self.picture_to_release(), self.session.clone(), self.modeling.revision()) else { return };
+        let job = crate::native::Job::ReleasePicture { session, base: base.to_owned(), id: id.to_owned() };
+        let previous = self.viewport.loose_images().map(|row| row.material.clone()).collect();
+        self.pending_gesture = Some(super::Gesture::PictureReleased(previous));
+        self.native_snapshot(ctx, job, api::Update::Edited { select_result: false, line: false });
     }
 
     pub(super) fn reference_menu(&mut self, ui: &mut Ui) {
@@ -348,6 +486,16 @@ impl Workbench {
                 return;
             }
         }
+        self.menu_item(ui, super::Action::MakeGroup);
+        self.menu_item(ui, super::Action::MakeComponent);
+        let explode = crate::chrome::menu_row(ui, self.t("Explode Image", "炸开图片"), "", false, allowed);
+        #[cfg(feature = "qa-benchmark")]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-explode"), explode.rect.center()));
+        if allowed && explode.clicked() {
+            ui.close();
+            self.review_image_explosion();
+            return;
+        }
         let lock = crate::chrome::menu_row(ui, self.t("Lock image", "锁定图片"), "", false, allowed);
         #[cfg(feature = "qa-benchmark")]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-lock"), lock.rect.center()));
@@ -356,7 +504,102 @@ impl Workbench {
             self.set_reference_lock(ui.ctx(), pick, true);
             return;
         }
+        let remove = crate::chrome::menu_row(ui, self.t("Delete image…", "删除图片…"), "Delete", false, allowed);
+        #[cfg(feature = "qa-benchmark")]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-remove"), remove.rect.center()));
+        if allowed && remove.clicked() {
+            ui.close();
+            self.request_reference_removal();
+            return;
+        }
         self.menu_item(ui, super::Action::SelectNone);
+    }
+
+    pub(super) fn review_reference_form(
+        &mut self, ui: &mut Ui, rows: &[SelectedReference], decision: Decision,
+    ) -> bool {
+        use crate::chrome;
+        let Some(pick) = rows.first() else { return true };
+        let multiple = rows.len() > 1;
+        let unlock = matches!(decision, Decision::UnlockAndDelete);
+        if unlock {
+            if multiple || !self.locked_reference_matches(pick) { return true; }
+        } else if self.reference_selection() != rows || !rows.iter().all(|p| self.can_edit_reference_property(p)) {
+            return true;
+        }
+        let ctx = ui.ctx().clone();
+        ui.set_width(chrome::dialog_width(&ctx, 374.));
+        let (title, confirm, _id) = match decision {
+            Decision::Explode if multiple => (self.t("Explode selected images?", "炸开所选图片？"),
+                self.t("Explode", "炸开"), "qa-ref-explode-confirm"),
+            Decision::Delete if multiple => (self.t("Delete selected images?", "删除所选图片？"),
+                self.t("Confirm deletion", "确认删除"), "qa-ref-remove-confirm"),
+            Decision::Explode => (self.t("Explode Image", "炸开图片"),
+                self.t("Explode", "炸开"), "qa-ref-explode-confirm"),
+            Decision::Delete => (self.t("Delete image?", "删除图片？"),
+                self.t("Confirm deletion", "确认删除"), "qa-ref-remove-confirm"),
+            Decision::UnlockAndDelete => (self.t("Unlock and delete this image?", "解锁并删除这张图片？"),
+                self.t("Unlock and delete", "解锁并删除"), "qa-ref-locked-remove-confirm"),
+        };
+        chrome::dialog_title(ui, title);
+        if multiple {
+            ui.strong(format!("{} {}", rows.len(), self.t("images", "张图片")));
+            egui::ScrollArea::vertical().max_height(178.).show(ui, |ui| {
+                for (i, row) in rows.iter().enumerate() {
+                    ui.add(egui::Label::new(format!("{}. {}", i+1, row.material)).wrap());
+                    ui.weak(format!("{} · {}", self.t("Layer", "图层"), row.layer));
+                }
+            });
+        } else {
+            ui.strong(&pick.material);
+            ui.weak(format!("{} · {}", self.t("Layer", "图层"), pick.layer));
+        }
+        let explode = matches!(decision, Decision::Explode);
+        ui.label(if multiple && explode {
+            self.t(
+                "Replace each listed picture with a separate group containing one face textured on both sides? Traced geometry stays separate.",
+                "将以上每张底图各自替换为一个独立组？每组包含一张双面贴图的面，已描绘的几何保持独立。",
+            )
+        } else if multiple {
+            self.t(
+                "Remove only the listed placements. Source files, materials, painted faces and traced geometry will stay intact.",
+                "只移除以上底图。保留源文件、材质、已有涂装和描绘的几何。",
+            )
+        } else if explode {
+            self.t(
+                "Replace this reference with a group containing one face textured on both sides? Traced geometry will stay separate.",
+                "将这张底图替换为一个独立组？组内包含一张双面贴图的面，已描绘的几何保持独立。",
+            )
+        } else {
+            self.t(
+                "Only this image placement will be removed. The source file, materials, painted faces and traced geometry will stay intact.",
+                "只移除这张底图。保留源文件、材质、已有涂装和描绘的几何。",
+            )
+        });
+        let mut apply = false;
+        let mut cancel = false;
+        chrome::dialog_actions(ui, |ui| {
+            let ok = ui.add(chrome::dialog_primary(confirm));
+            #[cfg(feature = "qa-benchmark")]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(_id), ok.rect.center()));
+            apply = ok.clicked();
+            cancel = ui.add(chrome::dialog_secondary(self.t("Cancel", "取消"))).clicked();
+        });
+        if cancel || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return true;
+        }
+        if apply {
+            let session = pick.session.clone();
+            let base = pick.revision.clone();
+            let materials = rows.iter().map(|row| row.material.clone()).collect();
+            let job = if explode {
+                crate::native::Job::ConfirmedImageExplosion { session, base, materials }
+            } else {
+                crate::native::Job::ConfirmedImageRemoval { session, base, materials, unlock }
+            };
+            self.native_snapshot(&ctx, job, api::Update::Edited { select_result: explode, line: false });
+        }
+        apply
     }
 
     pub(super) fn reference_property_form(
@@ -590,7 +833,7 @@ impl Workbench {
 
     pub(super) fn paint_reference_image(&mut self, ui: &Ui, response: &ViewportResponse) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(selected) = self.current_reference() {
+        for selected in self.reference_selection() {
             self.viewport.draw_selected_reference(ui.painter(), &selected.material);
         }
         if !self.reference_image.active() || self.busy {

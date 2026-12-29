@@ -199,6 +199,695 @@ fn reference_rotation_orbits_origin_turns_axes_and_preserves_shared_paint() {
 }
 
 #[test]
+fn reference_multi_turn_scale_share_world_pivot_and_reject_partial_distortion() {
+    let mut d = Document::default();
+    for (name,x,z) in [("West",0,0),("Other",1500,0),("East",3000,1000)] {
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[x,0,z],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+    }
+    apply(&mut d,json!([{"op":"set_reference_opacity","material":"West","percent":35}]),"apply",false,true);
+    let before = d.export_fm();
+    let turn = json!({"op":"rotate_reference_images","materials":["East","West"],
+        "pivot":[1000,0,0],"axis":[0,0,-1],"degrees":-90});
+    let scale = json!({"op":"scale_reference_images","materials":["West","East"],
+        "anchor":[0.5,0.,1.],"factors":[-2.,1.,3.]});
+    for step in [&turn,&scale] {
+        apply(&mut d,json!([step]),"preview",false,true);
+        for names in [json!(["West","West"]),json!(["West","missing"]),json!([])] {
+            let mut bad = step.clone();
+            bad["materials"] = names;
+            apply(&mut d,json!([bad]),"apply",false,false);
+        }
+        apply(&mut d,json!([{"op":"set_reference_lock","material":"East","locked":true}]),"apply",false,true);
+        apply(&mut d,json!([step]),"apply",false,false);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),before);
+        let result = apply(&mut d,json!([step]),"apply",false,true);
+        assert_eq!(result["events"][0]["changes"]["reference_images_changed"],true);
+        let mut expected:Value = serde_json::from_slice(&before).unwrap();
+        if step == &scale { expected["igz_format"] = json!(35); }
+        let rows = &mut expected["scene"]["reference_images"];
+        for i in [0usize,2] {
+            if step == &turn {
+                rows[i]["origin"] = if i==0 {json!([1.,-1.,0.])} else {json!([1.,2.,1.])};
+                rows[i]["u"] = json!([0.,1.,0.]);
+                rows[i]["v"] = json!([-0.5,0.,0.]);
+            } else {
+                rows[i]["origin"] = if i==0 {json!([6.,0.,-2.])} else {json!([0.,0.,1.])};
+                rows[i]["u"] = json!([-2.,0.,0.]);
+            }
+        }
+        let after = d.export_fm();
+        assert_eq!(serde_json::from_slice::<Value>(&after).unwrap(),expected);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),before);
+        apply(&mut d,json!([]),"redo",false,true);
+        assert_eq!(d.export_fm(),after);
+        let mut reopened = Document::from_fm(&after).unwrap();
+        apply(&mut reopened,json!([turn]),"apply",false,true);
+        apply(&mut d,json!([]),"undo",false,true);
+    }
+    apply(&mut d,json!([{"op":"rotate_reference_image","material":"East","pivot":[3000,0,1000],
+        "axis":[0,0,1],"degrees":45}]),"apply",false,true);
+    apply(&mut d,json!([scale]),"apply",false,false);
+    let mut proportional = scale.clone();
+    proportional["factors"] = json!([2.,2.,2.]);
+    apply(&mut d,json!([proportional]),"apply",false,true);
+}
+
+#[test]
+fn reference_multi_scale_retype_binds_every_material_and_original_cage() {
+    use formo_core::model::ProfileValue;
+    let mut d = Document::default();
+    for (name,z) in [("Top",1000),("Floor",0)] {
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[0,0,z],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+    }
+    let before = d.export_fm();
+    let base = d.status().revision;
+    let req = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m","base":base,
+        "steps":[{"op":"scale_reference_images","materials":["Top","Floor"],
+            "anchor":[0.5,0.5,0.],"factors":[1.,1.,2.]}]})).unwrap();
+    let first = d.execute_gesture(req);
+    assert!(first.ok && first.events.len()==1);
+    let scaled = d.export_fm();
+    let edit = |names: &[&str], z| ProfileValue::ScaleReferences {
+        materials:names.iter().map(|s| s.to_string()).collect(), factors:[1.,1.,z],
+    };
+    let names = ["Top","Floor"];
+    for (rev,value) in [
+        (&base,edit(&names,3.)),
+        (&first.revision,edit(&["Top"],3.)),
+        (&first.revision,edit(&["Top","Other"],3.)),
+        (&first.revision,edit(&names,0.)),
+        (&first.revision,edit(&names,2.)),
+        (&first.revision,edit(&names,1.)),
+    ] {
+        let rejected = d.revise_profile(rev,&[],value);
+        assert!(!rejected.ok && rejected.events.is_empty());
+        assert_eq!(d.status().revision,first.revision);
+        assert_eq!(d.export_fm(),scaled);
+    }
+    let revised = d.revise_profile(&first.revision,&[],edit(&names,-0.75));
+    assert!(revised.ok && revised.events.len()==1);
+    assert_eq!(d.reference_images()[0].origin,[0.,0.,-0.75]);
+    assert_eq!(d.reference_images()[1].origin,[0.,0.,0.]);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+}
+
+#[test]
+fn reference_multi_move_is_atomic_and_keeps_order_paint_and_other_placements() {
+    let mut d = Document::default();
+    apply(&mut d,json!([{"op":"rectangle","size":[1500,1000]},{"op":"define_layer","name":"Plans"}]),"apply",false,true);
+    for (name,x) in [("North",0),("Other",1500),("East",3000)] {
+        if name=="East" {
+            apply(&mut d,json!([{"op":"activate_layer","name":"Plans"}]),"apply",false,true);
+        }
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[x,0,0],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+    }
+    apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
+    apply(&mut d,json!([{"op":"set_reference_opacity","material":"North","percent":35}]),"apply",false,true);
+    let before = d.export_fm();
+    let step = json!({"op":"move_reference_images","materials":["East","North"],"delta":[-250,125,500]});
+    apply(&mut d,json!([step]),"preview",false,true);
+    for names in [json!([]),json!(["East","East"]),json!(["North","Gone"])] {
+        let mut bad = step.clone();
+        bad["materials"] = names;
+        apply(&mut d,json!([bad]),"apply",false,false);
+    }
+    // At 2046 m the requested offset fits. The picture 3 m farther out
+    // crosses the f32 step at 2048 m and must reject the whole move.
+    apply(&mut d,json!([{"op":"move_reference_image","material":"North","delta":[2046000.121,0,0]}]),"preview",false,true);
+    for delta in [json!([0,0,0]),json!([2046000.121,0,0])] {
+        let mut bad = step.clone();
+        bad["materials"] = json!(["North","East"]);
+        bad["delta"] = delta;
+        apply(&mut d,json!([bad]),"apply",false,false);
+    }
+    apply(&mut d,json!([step,step]),"apply",false,false);
+    for guard in [
+        json!({"op":"set_reference_lock","material":"East","locked":true}),
+        json!({"op":"set_layer_state","name":"Plans","locked":true}),
+        json!({"op":"set_layer_state","name":"Plans","visible":false}),
+    ] {
+        apply(&mut d,json!([guard]),"apply",false,true);
+        apply(&mut d,json!([step]),"apply",false,false);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),before);
+    }
+    let reply = apply(&mut d,json!([step]),"apply",false,true);
+    assert_eq!(reply["events"][0]["changes"]["reference_images_changed"],true);
+    let after = d.export_fm();
+    let mut expected:Value = serde_json::from_slice(&before).unwrap();
+    expected["scene"]["reference_images"][0]["origin"] = json!([-0.25,0.125,0.5]);
+    expected["scene"]["reference_images"][2]["origin"] = json!([2.75,0.125,0.5]);
+    assert_eq!(serde_json::from_slice::<Value>(&after).unwrap(),expected);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    apply(&mut d,json!([]),"redo",false,true);
+    assert_eq!(d.export_fm(),after);
+    let mut opened = Document::from_fm(&after).unwrap();
+    apply(&mut opened,json!([step]),"apply",false,true);
+    assert_eq!(opened.reference_images()[2].origin,[2.5,0.25,1.]);
+}
+
+#[test]
+fn reference_multi_group_releases_each_instance_in_stack_order_and_respects_layers() {
+    for shared in [false,true] {
+        let mut d = Document::default();
+        apply(&mut d,json!([{"op":"define_layer","name":"Photos"}]),"apply",false,true);
+        for (key,x) in [("West",500),("Loose",2000),("East",3500)] {
+            if key == "East" {
+                apply(&mut d,json!([{"op":"activate_layer","name":"Photos"}]),"apply",false,true);
+            }
+            apply(&mut d,json!([{"op":"place_reference_image","name":key,
+                "origin":[x,0,0],"u":[1000,0,0],"v":[0,500,0],
+                "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+        }
+        apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"set_reference_opacity","material":"East","percent":40}]),"apply",false,true);
+        let before = d.export_fm();
+        let mut group = json!({"op":"group_reference_images","materials":["East","West"]});
+        if shared { group["component"]=json!("Elevation"); }
+        for names in [json!([]),json!(["East","East"]),json!(["East","Missing"])] {
+            let mut bad = group.clone();
+            bad["materials"] = names;
+            apply(&mut d,json!([bad]),"apply",false,false);
+        }
+        apply(&mut d,json!([group]),"preview",false,true);
+        let reply = apply(&mut d,json!([group]),"apply",false,true);
+        let id = &reply["events"][0]["changes"]["created"][0];
+        let bytes = d.export_fm();
+        let file:Value = serde_json::from_slice(&bytes).unwrap();
+        let row = &file["scene"]["groups"][0];
+        assert_eq!(file["igz_format"],38);
+        let mut small = Document::from_fm(&bytes).unwrap();
+        let limit = formo_core::model::display::DrawingLimits { placements: 10, triangles: 3, edges: 16 };
+        assert_eq!(small.bind_drawing(limit).unwrap_err().code, "display_limit");
+        assert_eq!(small.export_fm(), bytes);
+        assert_eq!(row["pictures"][0]["material"],"West");
+        assert_eq!(row["pictures"][1]["material"],"East");
+        assert_eq!(row["pictures"][1]["origin"],json!([3.,0.,0.]));
+        assert!(row["layer"].is_null() && row["picture"].is_null());
+        assert_eq!(row["component"],shared);
+        assert_eq!(d.reference_images().len(),1);
+        assert_eq!(d.reference_images()[0].material,"Loose");
+        for case in 0..3 {
+            let mut bad = file.clone();
+            match case {
+                0 => bad["igz_format"]=json!(37),
+                1 => bad["scene"]["groups"][0]["pictures"][1]["material"]=json!("West"),
+                _ => bad["scene"]["groups"][0]["picture"]=row["pictures"][0].clone(),
+            }
+            assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+        }
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),before);
+        apply(&mut d,json!([]),"redo",false,false);
+        apply(&mut d,json!([]),"redo",true,true);
+        assert_eq!(d.export_fm(),bytes);
+        let mut d = Document::from_fm(&bytes).unwrap();
+        apply(&mut d,json!([{"op":"rename_layer","name":"Photos","new_name":"Plans"}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"rename_material","name":"East","new_name":"South"}]),"apply",false,true);
+        let release = json!({"op":"ungroup_reference_image","id":id});
+        apply(&mut d,json!([{"op":"set_layer_state","name":"Plans","locked":true}]),"apply",false,true);
+        apply(&mut d,json!([release]),"apply",true,false);
+        apply(&mut d,json!([{"op":"translate","target":{"id":id},"delta":[250,0,0]}]),"apply",false,false);
+        apply(&mut d,json!([]),"undo",false,true);
+        if shared {
+            let copy = apply(&mut d,json!([{"op":"instance","target":{"id":id},"origin":[500,1000,0]}]),"apply",false,true);
+            let other = &copy["events"][0]["changes"]["created"][0];
+            let saved = d.export_fm();
+            d = Document::from_fm(&saved).unwrap();
+            assert_eq!(d.export_fm(),saved);
+            apply(&mut d,json!([{"op":"ungroup_reference_image","id":other}]),"apply",true,true);
+            assert_eq!(d.reference_images()[2].origin,[3.5,1.,0.]);
+        }
+        let start = d.export_fm();
+        apply(&mut d,json!([release]),"preview",true,true);
+        apply(&mut d,json!([release]),"apply",true,true);
+        let rows = d.reference_images();
+        let last = rows.len()-1;
+        assert_eq!(last,if shared {4} else {2});
+        assert_eq!(rows[last-1].material,if shared {"West (2)"} else {"West"});
+        assert_eq!(rows[last].material,if shared {"South (2)"} else {"South"});
+        assert_eq!(rows[last].origin,[3.5,0.,0.]);
+        assert_eq!(rows[last].layer,"Plans");
+        assert_eq!(rows[last].opacity,40);
+        let end = d.export_fm();
+        assert_eq!(Document::from_fm(&end).unwrap().export_fm(),end);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),start);
+        apply(&mut d,json!([]),"redo",true,true);
+        assert_eq!(d.export_fm(),end);
+    }
+}
+
+#[test]
+fn reference_group_and_named_component_keep_images_without_geometry() {
+    for component in [false,true] {
+        let mut d = Document::default();
+        apply(&mut d,json!([{"op":"rectangle","size":[2000,1000]},
+            {"op":"define_layer","name":"Plans"},{"op":"activate_layer","name":"Plans"}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"place_reference_image","name":"Survey",
+            "origin":[1500,0,0],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"set_reference_opacity","material":"Survey","percent":40}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
+        let mut group = json!([{"op":"group_reference_image","material":"Survey"}]);
+        if component { group[0]["component"] = json!("Facade"); }
+        let before = d.export_fm();
+        let mut blocked = Document::from_fm(&before).unwrap();
+        apply(&mut blocked,json!([{"op":"set_reference_lock","material":"Survey","locked":true}]),"apply",false,true);
+        apply(&mut blocked,group.clone(),"apply",false,false);
+        apply(&mut d,group.clone(),"preview",false,true);
+        let result = apply(&mut d,group.clone(),"apply",false,true);
+        let change = &result["events"][0]["changes"];
+        let id = &change["created"][0];
+        assert_eq!(change["reference_images_changed"],true);
+        assert!(d.reference_images().is_empty());
+        let saved = d.export_fm();
+        let fm:Value = serde_json::from_slice(&saved).unwrap();
+        let scene = &fm["scene"];
+        assert_eq!(fm["igz_format"],37);
+        let holder = &scene["groups"][1];
+        assert_eq!(holder["uid"],*id);
+        assert_eq!(holder["component"],component);
+        assert_eq!(holder["name"],if component {"Facade"} else {"Survey"});
+        assert_eq!(holder["layer"],"Plans");
+        assert_eq!(holder["picture"]["material"],"Survey");
+        assert_eq!(holder["picture"]["opacity"],40);
+        assert_eq!(scene["protos"][1],json!({"edges":[],"faces":[]}));
+        let old:Value = serde_json::from_slice(&before).unwrap();
+        for key in ["protos","groups"] { assert_eq!(scene[key][0],old["scene"][key][0]); }
+        assert_eq!(scene["material_images"],old["scene"]["material_images"]);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),before);
+        apply(&mut d,json!([]),"redo",true,true);
+        assert_eq!(d.export_fm(),saved);
+        let mut d = Document::from_fm(&saved).unwrap();
+        assert_eq!(d.export_fm(),saved);
+        let base = d.status().revision;
+        let clip = d.capture_geometry(&base, &[], vec![(id.as_str().unwrap().to_owned(), vec![])]).unwrap();
+        let empty = Document::default();
+        if component {
+            assert!(empty.import_component_clip(&d, &clip).is_err());
+        } else {
+            assert!(empty.import_geometry_clip(&d, &clip).is_err());
+        }
+        let copy = d.paste_geometry(&base, &[], &clip, [3., 0., 0.]);
+        assert!(copy.ok && copy.events.len() == 1, "{copy:?}");
+        let copied = d.export_fm();
+        let duplicate: Value = serde_json::from_slice(&copied).unwrap();
+        let rows = &duplicate["scene"]["groups"];
+        assert_eq!(rows[1]["proto"] == rows[2]["proto"], component);
+        assert_eq!(rows[2]["picture"].is_null(), component);
+        assert_eq!(Document::from_fm(&copied).unwrap().export_fm(), copied);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),saved);
+        for key in ["material","layer","u"] {
+            let mut bad = fm.clone();
+            bad["scene"]["groups"][1]["picture"][key] = if key=="u" { json!([0.,0.,0.]) } else {json!("missing")};
+            assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+        }
+        let mut old_version = fm.clone();
+        old_version["igz_format"] = json!(32);
+        assert!(Document::from_fm(&serde_json::to_vec(&old_version).unwrap()).is_err());
+        apply(&mut d,json!([{"op":"set_material_texture","name":"Survey","image":null}]),"apply",true,false);
+        apply(&mut d,json!([{"op":"extrude","target":{"id":id},"height":1000}]),"apply",false,false);
+        apply(&mut d,json!([{"op":"rename_material","name":"Survey","new_name":"Sheet"}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"rename_layer","name":"Plans","new_name":"Drawings"}]),"apply",false,true);
+        let released = if component {
+            let instance = apply(&mut d,json!([{"op":"instance","target":{"id":id},"origin":[3500,0,0]}]),"apply",false,true);
+            instance["events"][0]["changes"]["created"][0].clone()
+        } else { id.clone() };
+        apply(&mut d,json!([{"op":"rotate","target":{"id":released},"axis":"z","degrees":90,"pivot":[0,0,0]}]),"apply",false,true);
+        let moved = d.export_fm();
+        let mut d = Document::from_fm(&moved).unwrap();
+        assert_eq!(d.export_fm(),moved);
+        let release = json!([{"op":"ungroup_reference_image","id":released}]);
+        let mut blocked = Document::from_fm(&moved).unwrap();
+        apply(&mut blocked,release.clone(),"apply",false,false);
+        apply(&mut blocked,json!([{"op":"set_layer_state","name":"Drawings","locked":true}]),"apply",false,true);
+        apply(&mut blocked,release.clone(),"apply",true,false);
+        apply(&mut d,release.clone(),"preview",false,true);
+        apply(&mut d,release.clone(),"apply",false,false);
+        apply(&mut d,release,"apply",true,true);
+        let image = &d.reference_images()[0];
+        assert_eq!(image.material,"Sheet");
+        assert_eq!(image.layer,"Drawings");
+        assert_eq!(image.opacity,40);
+        assert_eq!(image.origin,[0.,if component {3.5} else {1.5},0.]);
+        assert_eq!(image.u,[0.,1.,0.]);
+        assert_eq!(image.v,[-0.5,0.,0.]);
+        let detached = d.export_fm();
+        let file:Value = serde_json::from_slice(&detached).unwrap();
+        assert_eq!(file["scene"]["groups"].as_array().unwrap().len(),if component {2} else {1});
+        assert_eq!(Document::from_fm(&detached).unwrap().export_fm(),detached);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),moved);
+        apply(&mut d,json!([]),"redo",true,true);
+        assert_eq!(d.export_fm(),detached);
+        if component {
+            let second = json!([{"op":"ungroup_reference_image","id":id}]);
+            apply(&mut d, second, "apply", true, true);
+            let both = d.export_fm();
+            let reopened = Document::from_fm(&both).unwrap();
+            assert_eq!(reopened.export_fm(), both);
+            let images = reopened.reference_images();
+            assert_eq!(images.len(), 2);
+            assert_eq!(images[0].material, "Sheet");
+            assert_eq!(images[1].material, "Sheet (2)");
+            assert_eq!(images[1].origin, [1.5,0.,0.]);
+            assert_eq!(images[0].opacity, images[1].opacity);
+            apply(&mut d,json!([]),"undo",false,true);
+            assert_eq!(d.export_fm(),detached);
+        }
+    }
+}
+
+#[test]
+fn reference_removal_confirms_the_exact_lock_state_preserves_stack_and_paint() {
+    let mut d = Document::default();
+    let id = apply(&mut d,json!([{"op":"rectangle","size":[2000,1000]},
+        {"op":"define_layer","name":"Scans"},{"op":"activate_layer","name":"Scans"}]),
+        "apply",false,true)["events"][0]["changes"]["created"][0].clone();
+    for name in ["Below","Plan","Above"] {
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[0,0,0],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+    }
+    apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
+    apply(&mut d,json!([{"op":"set_reference_opacity","material":"Plan","percent":40}]),"apply",false,true);
+    for back in [false,true] {
+        let mut op = position(&mut d,&id,back,Value::Null)[0].clone();
+        op["edit"] = json!({"kind":"paint_sample","material":"Plan","back":back,
+            "placements":[[0,[1.,0.,0.,0.,0.,2.,0.,0.]]]});
+        if back { op["edit"]["reference_opacity"] = json!(40); }
+        apply(&mut d,json!([op]),"apply",false,true);
+    }
+    let op = json!([{"op":"remove_reference_image","material":"Plan"}]);
+    let locked = json!([{"op":"remove_reference_image","material":"Plan","unlock":true}]);
+    let before = d.export_fm();
+    for (entry,resources,base) in [
+        (EventEntry::Cli,true,d.status().revision),
+        (EventEntry::Workbench,false,d.status().revision),
+        (EventEntry::Workbench,true,"obsolete".into()),
+    ] {
+        let req = serde_json::from_value(json!({
+            "version":1,"action":"apply","base":base,"steps":op,"unit":"mm"
+        })).unwrap();
+        let r = d.execute_from(Access { remove:true, resources, ..Access::OWNER },req,
+            &RequestControl::default(), &EventSource { entry, ..Default::default() });
+        assert!(!r.ok && r.events.is_empty());
+        assert_eq!(d.export_fm(),before);
+    }
+    apply(&mut d,op.clone(),"apply",false,false);
+    apply(&mut d,locked.clone(),"apply",true,false);
+    apply(&mut d,json!([op[0],{"op":"remove_reference_image","material":"Above"}]),"apply",true,false);
+    apply(&mut d,op.clone(),"preview",false,true);
+    let reply = apply(&mut d,op.clone(),"apply",true,true);
+    assert_eq!(reply["events"][0]["changes"]["reference_images_changed"],true);
+    let after = d.export_fm();
+    let mut expected: Value = serde_json::from_slice(&before).unwrap();
+    expected["scene"]["reference_images"].as_array_mut().unwrap().remove(1);
+    expected["igz_format"] = json!(32);
+    assert_eq!(serde_json::from_slice::<Value>(&after).unwrap(),expected);
+    apply(&mut d,op.clone(),"apply",true,false);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    apply(&mut d,json!([]),"redo",false,false);
+    apply(&mut d,json!([]),"redo",true,true);
+    assert_eq!(d.export_fm(),after);
+    assert_eq!(Document::from_fm(&after).unwrap().export_fm(),after);
+    apply(&mut d,json!([]),"undo",false,true);
+    apply(&mut d,json!([{"op":"set_reference_lock","material":"Plan","locked":true}]),"apply",false,true);
+    let protected = d.export_fm();
+    let mut d = Document::from_fm(&protected).unwrap();
+    apply(&mut d,op,"apply",true,false);
+    apply(&mut d,locked.clone(),"apply",false,false);
+    for state in [json!({"locked":true}),json!({"visible":false})] {
+        let mut layer = json!({"op":"set_layer_state","name":"Scans"});
+        layer.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+        apply(&mut d,json!([layer]),"apply",false,true);
+        apply(&mut d,locked.clone(),"apply",true,false);
+        apply(&mut d,json!([]),"undo",false,true);
+    }
+    apply(&mut d,locked,"apply",true,true);
+    assert_eq!(d.export_fm(),after);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),protected);
+}
+
+#[test]
+fn reference_multi_review_preserves_order_paint_and_history_and_rejects_stale_or_locked_rows() {
+    for explode in [false,true] {
+        let mut d = Document::default();
+        apply(&mut d,json!([{"op":"rectangle","size":[1000,500]},
+            {"op":"define_layer","name":"Plans"}]),"apply",false,true);
+        for (name,x,opacity) in [("West",0,40),("Keep",1250,100),("East",2500,60)] {
+            if name=="East" {
+                apply(&mut d,json!([{"op":"activate_layer","name":"Plans"}]),"apply",false,true);
+            }
+            apply(&mut d,json!([{"op":"place_reference_image","name":name,
+                "origin":[x,0,0],"u":[1000,0,0],"v":[0,500,0],
+                "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+            if opacity != 100 {
+                apply(&mut d,json!([{"op":"set_reference_opacity","material":name,"percent":opacity}]),"apply",false,true);
+            }
+        }
+        apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"scale_reference_image","material":"East","anchor":[0.5,0.5],
+            "factors":[-1.,1.]}]),"apply",false,true);
+        let before = d.export_fm();
+        let old:Value = serde_json::from_slice(&before).unwrap();
+        let lock = json!([{"op":"lock_reference_images","materials":["East","West"]}]);
+        apply(&mut d,lock.clone(),"preview",false,true);
+        apply(&mut d,lock.clone(),"apply",false,true);
+        assert_eq!(d.reference_images().iter().map(|r|r.locked).collect::<Vec<_>>(),[true,false,true]);
+        apply(&mut d,lock.clone(),"apply",false,false);
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),before);
+        let op = if explode { "explode_reference_images" } else { "remove_reference_images" };
+        let step = json!({"op":op,"materials":["East","West"]});
+        for bad in [json!([]),json!(["West"]),json!(["West","West"]),json!(["West","missing"])] {
+            apply(&mut d,json!([{"op":op,"materials":bad}]),"apply",true,false);
+        }
+        for gate in [
+            json!({"op":"set_reference_lock","material":"East","locked":true}),
+            json!({"op":"set_layer_state","name":"Plans","locked":true}),
+            json!({"op":"set_layer_state","name":"Plans","visible":false}),
+        ] {
+            apply(&mut d,json!([gate]),"apply",false,true);
+            apply(&mut d,lock.clone(),"apply",false,false);
+            apply(&mut d,json!([step]),"apply",true,false);
+            apply(&mut d,json!([]),"undo",false,true);
+        }
+        for (entry,resources,base) in [
+            (EventEntry::Cli,true,d.status().revision),
+            (EventEntry::Workbench,false,d.status().revision),
+            (EventEntry::Workbench,true,"obsolete".into()),
+        ] {
+            let req = serde_json::from_value(json!({"version":1,"action":"apply","base":base,"steps":[step]})).unwrap();
+            let r = d.execute_from(Access { remove:true, resources, ..Access::OWNER },req,
+                &RequestControl::default(), &EventSource { entry, ..Default::default() });
+            assert!(!r.ok && r.events.is_empty());
+            assert_eq!(d.export_fm(),before);
+        }
+        apply(&mut d,json!([step]),"apply",false,false);
+        apply(&mut d,json!([step,step]),"apply",true,false);
+        apply(&mut d,json!([step]),"preview",false,true);
+        let result = apply(&mut d,json!([step]),"apply",true,true);
+        let changes = &result["events"][0]["changes"];
+        assert_eq!(changes["reference_images_changed"],true);
+        let after = d.export_fm();
+        let file: Value = serde_json::from_slice(&after).unwrap();
+        let scene = &file["scene"];
+        assert_eq!(scene["reference_images"],json!([old["scene"]["reference_images"][1]]));
+        if explode {
+            assert_eq!(changes["created"].as_array().unwrap().len(),2);
+            for key in ["groups","protos"] { assert_eq!(scene[key][0],old["scene"][key][0]); }
+            for (i,name,paint,alpha,sign) in [(1,"West","West · 40%",51,1.),(2,"East","East · 60%",76,-1.)] {
+                let g = &scene["groups"][i];
+                assert_eq!(g["name"],name);
+                let proto = g["children"][0]["proto"].as_u64().unwrap() as usize;
+                let f = &scene["protos"][proto]["faces"][0];
+                assert_eq!(f["mat"],paint);
+                assert_eq!(f["back"]["mat"],paint);
+                assert_eq!(f["front_uv"][0],sign);
+                assert_eq!(f["back_uv"],f["front_uv"]);
+                assert_eq!(d.textures().get(paint).unwrap().rgba[3],alpha);
+                assert_eq!(d.textures().get(name).unwrap().rgba[3],127);
+            }
+            assert_eq!(scene["groups"][2]["layer"],"Plans");
+        } else {
+            let mut expected = old["scene"].clone();
+            expected["reference_images"] = scene["reference_images"].clone();
+            assert_eq!(scene,&expected);
+        }
+        apply(&mut d,json!([]),"undo",false,true);
+        assert_eq!(d.export_fm(),before);
+        apply(&mut d,json!([]),"redo",false,false);
+        apply(&mut d,json!([]),"redo",true,true);
+        assert_eq!(d.export_fm(),after);
+        assert_eq!(Document::from_fm(&after).unwrap().export_fm(),after);
+    }
+}
+
+#[test]
+fn reference_multi_explode_charges_all_new_tiles_and_reuses_existing_samples() {
+    let mut d = Document::default();
+    for name in ["A","B"] {
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[0,0,0],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAA/wAA//8="}}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"set_reference_opacity","material":name,"percent":40}]),"apply",false,true);
+    }
+    for i in 2..255 {
+        let name = format!("Spare {i}");
+        apply(&mut d,json!([{"op":"define_material","name":name,"rgb":[255,255,255]},
+            image(&name,RED_BLUE)]),"apply",false,true);
+    }
+    let mut d = Document::from_fm(&d.export_fm()).unwrap();
+    let steps = json!([{"op":"explode_reference_images","materials":["A","B"]}]);
+    for action in ["preview","apply"] {
+        let err = apply(&mut d,steps.clone(),action,true,false);
+        assert_eq!(err["error"]["code"],"limit");
+        assert_eq!(d.textures().iter().count(),255);
+    }
+    // A reusable faded sample leaves one slot for the other picture.
+    apply(&mut d,json!([{"op":"set_material_texture","name":"Spare 254","image":null}]),"apply",true,true);
+    apply(&mut d,json!([{"op":"define_material","name":"A · 40%","rgb":[255,255,255]},
+        {"op":"set_material_texture","name":"A · 40%","image":{"pixels":[2,1],"metres":[1,0.5],
+            "rgba":"/wAAZgAA/2Y="}}]),"apply",false,true);
+    let before = d.export_fm();
+    apply(&mut d,steps,"apply",true,true);
+    assert_eq!(d.textures().iter().count(),256);
+    for name in ["A · 40%","B · 40%"] { assert_eq!(d.textures().get(name).unwrap().rgba[3],102); }
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+}
+
+#[test]
+fn reference_multi_explode_last_failure_rolls_back_earlier_group_and_pixels() {
+    let mut d = Document::default();
+    for (name,x) in [("Near",0.),("Far",4096000.2)] {
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[x,0,0],"u":[8000,0,0],"v":[0,4000,0],
+            "image":{"pixels":[2,1],"metres":[8,4],"rgba":"/wAA/wAA//8="}}]),"apply",false,true);
+        apply(&mut d,json!([{"op":"set_reference_opacity","material":name,"percent":60}]),"apply",false,true);
+    }
+    for action in ["preview","apply"] {
+        let err = apply(&mut d,json!([{"op":"explode_reference_images","materials":["Near","Far"]}]),action,true,false);
+        assert_eq!(err["error"]["code"],"precision");
+        assert_eq!(d.textures().iter().count(),2);
+    }
+}
+
+#[test]
+fn reference_explode_refuses_lossy_origin_without_leaking_faded_material() {
+    let mut d = Document::default();
+    apply(&mut d,json!([{"op":"place_reference_image","name":"Far",
+        "origin":[4096000.2,0,0],"u":[8000,0,0],"v":[0,4000,0],
+        "image":{"pixels":[2,1],"metres":[8,4],"rgba":"/wAA/wAA//8="}}]),"apply",false,true);
+    apply(&mut d,json!([{"op":"set_reference_opacity","material":"Far","percent":60}]),"apply",false,true);
+    let op = json!([{"op":"explode_reference_image","material":"Far"}]);
+    for action in ["preview","apply"] {
+        let err = apply(&mut d,op.clone(),action,true,false);
+        assert_eq!(err["error"]["code"],"precision");
+        assert_eq!(d.textures().iter().count(),1);
+    }
+}
+
+#[test]
+fn reference_explode_preserves_mirrored_uv_opacity_and_other_placements() {
+    let mut d = Document::default();
+    apply(&mut d,json!([{"op":"rectangle","size":[1000,500]},
+        {"op":"define_layer","name":"Scans"},{"op":"activate_layer","name":"Scans"}]),"apply",false,true);
+    for name in ["Plan","Other"] {
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[0,0,0],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+    }
+    apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
+    apply(&mut d,json!([{"op":"scale_reference_image","material":"Plan","anchor":[0.5,0.5],"factors":[-1.,2.]}]),"apply",false,true);
+    apply(&mut d,json!([{"op":"set_reference_opacity","material":"Plan","percent":40}]),"apply",false,true);
+    let op = json!([{"op":"explode_reference_image","material":"Plan"}]);
+    let before = d.export_fm();
+    let old: Value = serde_json::from_slice(&before).unwrap();
+    apply(&mut d,op.clone(),"apply",false,false);
+    apply(&mut d,json!([op[0],op[0]]),"apply",true,false);
+    for state in [json!({"locked":true}),json!({"visible":false})] {
+        let mut layer = json!({"op":"set_layer_state","name":"Scans"});
+        layer.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+        apply(&mut d,json!([layer]),"apply",false,true);
+        apply(&mut d,op.clone(),"apply",true,false);
+        apply(&mut d,json!([]),"undo",false,true);
+    }
+    apply(&mut d,json!([{"op":"set_reference_lock","material":"Plan","locked":true}]),"apply",false,true);
+    apply(&mut d,op.clone(),"apply",true,false);
+    apply(&mut d,json!([]),"undo",false,true);
+    for (entry,resources,base) in [
+        (EventEntry::Cli,true,d.status().revision),
+        (EventEntry::Workbench,false,d.status().revision),
+        (EventEntry::Workbench,true,"obsolete".into()),
+    ] {
+        let req = serde_json::from_value(json!({
+            "version":1,"action":"apply","base":base,"steps":op,"unit":"mm"
+        })).unwrap();
+        let r = d.execute_from(Access { remove:true, resources, ..Access::OWNER },req,
+            &RequestControl::default(), &EventSource { entry, ..Default::default() });
+        assert!(!r.ok && r.events.is_empty());
+        assert_eq!(d.export_fm(),before);
+    }
+    apply(&mut d,op.clone(),"preview",false,true);
+    let reply = apply(&mut d,op.clone(),"apply",true,true);
+    let changes = &reply["events"][0]["changes"];
+    assert_eq!(changes["reference_images_changed"],true);
+    assert_eq!(changes["created"].as_array().unwrap().len(),1);
+    let after = d.export_fm();
+    let doc: Value = serde_json::from_slice(&after).unwrap();
+    let scene = &doc["scene"];
+    assert_eq!(scene["reference_images"],json!([old["scene"]["reference_images"][1]]));
+    for key in ["protos","groups"] {
+        assert_eq!(scene[key][0],old["scene"][key][0]);
+    }
+    let g = &scene["groups"][1];
+    assert_eq!(g["name"],"Plan");
+    assert_eq!(g["layer"],"Scans");
+    assert_eq!(g["children"].as_array().unwrap().len(),1);
+    let proto = g["children"][0]["proto"].as_u64().unwrap() as usize;
+    let f = &scene["protos"][proto]["faces"][0];
+    assert_eq!(f["mat"],"Plan · 40%");
+    assert_eq!(f["back"]["mat"],f["mat"],"{f}");
+    assert_eq!(f["front_uv"],json!([-1.,0.,0.,0.,0.,1.,0.,0.]));
+    assert_eq!(f["back_uv"],f["front_uv"]);
+    assert_eq!(f["vertices"],json!([[0.,0.,0.],[-1.,0.,0.],[-1.,1.,0.],[0.,1.,0.]]));
+    assert_eq!(&*d.textures().get("Plan · 40%").unwrap().rgba,&[255,0,0,51,0,0,255,0]);
+    assert_eq!(&*d.textures().get("Plan").unwrap().rgba,&[255,0,0,127,0,0,255,0]);
+    apply(&mut d,op,"apply",true,false);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    apply(&mut d,json!([]),"redo",false,false);
+    apply(&mut d,json!([]),"redo",true,true);
+    assert_eq!(d.export_fm(),after);
+    let mut d = Document::from_fm(&after).unwrap();
+    assert_eq!(d.export_fm(),after);
+    apply(&mut d,json!([{"op":"rotate_reference_image","material":"Other",
+        "axis":[1.,1.,0.],"pivot":[0,0,0],"degrees":31.}]),"apply",false,true);
+    apply(&mut d,json!([{"op":"explode_reference_image","material":"Other"}]),"apply",true,true);
+    assert!(d.reference_images().is_empty());
+    assert_eq!(d.textures().iter().count(),3);
+    let saved = d.export_fm();
+    assert_eq!(Document::from_fm(&saved).unwrap().export_fm(),saved);
+}
+
+#[test]
 fn reference_lock_is_per_picture_persistent_and_separate_from_layer_permissions() {
     let mut d = Document::default();
     apply(&mut d,json!([{"op":"define_layer","name":"Survey"},{"op":"activate_layer","name":"Survey"}]),"apply",false,true);

@@ -469,6 +469,11 @@ impl Workbench {
                 .unwrap()
         });
         #[cfg(not(target_arch = "wasm32"))]
+        if !self.reference_selection().is_empty() {
+            self.name_dialog(NameTarget::PictureComponent(self.reference_selection().to_vec()), name);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && self.component_from_parts() {
             if let (Some(session), Some(revision), Some(part)) = (
                 &self.session,

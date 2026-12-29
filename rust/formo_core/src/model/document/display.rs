@@ -267,6 +267,7 @@ pub struct Triangle {
 }
 
 pub struct Definition<'a> {
+    pub pictures: Option<&'a [super::super::textures::Reference]>,
     pub id: &'a str,
     wire: Arc<WireMesh>,
     pub triangles: Arc<[Triangle]>,
@@ -1255,6 +1256,9 @@ impl Definition<'_> {
     /// still checks grants and the current layer state in the transaction.
     pub fn editable_layers(&self, allowed: impl Fn(&str) -> bool) -> bool {
         use crate::model::attributes::{assigned_layers, uses_default_layer};
+        if let Some(images) = self.pictures {
+            return images.iter().all(|image| allowed(&image.layer));
+        }
         let Some(table) = self.attributes else {
             return allowed(DEFAULT_LAYER);
         };
@@ -1544,6 +1548,13 @@ impl Drawing<'_> {
                 {
                     return false;
                 }
+                for image in mesh.pictures.unwrap_or_default() {
+                    scale.scale_grips = false;
+                    for p in image.plane_points() {
+                        let q = scale.frame.local_point(item.world.transform_point(p));
+                        geometry::extend_scale_bounds(&mut scale.limits, q);
+                    }
+                }
                 for &p in mesh.points() {
                     let q = scale.frame.local_point(item.world.transform_point(p));
                     geometry::extend_scale_bounds(&mut scale.limits, q);
@@ -1645,6 +1656,7 @@ impl DrawingCache {
         };
         let local_height = mesh.is_solid().then_some(wire.bounds[1][2]);
         Ok(Definition {
+            pictures: mesh.pictures(),
             id,
             wire,
             triangles,
@@ -1688,6 +1700,8 @@ impl<'a> Tree<'a> {
             && !layer.locked
             && ancestor.is_none_or(|p| p.editable);
         let owner = self.file.owner(node.source_id().unwrap_or(&object.id));
+        let editable = editable && self.owners.get(owner).and_then(|(_, mesh)| mesh.pictures())
+            .is_none_or(|images| images.iter().all(|p| self.layers.get(p.layer.as_str()).is_some_and(|l| l.writable())));
         let (definition, bounds) = if let Some(&(index, mesh)) = self.owners.get(owner) {
             let placement = world.placed(mesh.extent())?;
             (Some(index), Some(placement.bounds))
@@ -1945,6 +1959,11 @@ impl Document {
                 continue;
             };
             let mesh = &drawing.definitions[index];
+            // Count every raster quad and its four snap borders per placement.
+            // The empty model mesh contributes no triangles of its own.
+            let pictures = mesh.pictures.unwrap_or_default();
+            remaining.triangles = remaining.triangles.checked_sub(2 * pictures.len()).ok_or_else(capacity)?;
+            remaining.edges = remaining.edges.checked_sub(4 * pictures.len()).ok_or_else(capacity)?;
             remaining.triangles = remaining
                 .triangles
                 .checked_sub(mesh.triangles.len())
@@ -1957,7 +1976,7 @@ impl Document {
                 &item.world,
                 path[item.depth].origin,
                 item.bounds.ok_or_else(invalid)?,
-                mesh.points().iter().copied(),
+                mesh.points().iter().copied().chain(pictures.iter().flat_map(|image| image.plane_points())),
             ) {
                 return Err(Failure::new(
                     "display_precision",

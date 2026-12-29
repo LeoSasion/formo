@@ -131,7 +131,10 @@ impl Document {
     pub(super) fn next_fm_bound(&self, patch: &Patch) -> usize {
         // A longer name may occur on every edge of every definition.
         // Appending a live definition can also widen every stored proto index.
+        // Releasing a picture can grow the file even when the only object
+        // change is a removal (a shared texture may need a new loose key).
         if self.curve_changes(patch) || patch.resource_rename.is_some()
+            || patch.reference_images.is_some()
             || !self.kept.is_empty() && !patch.created.is_empty()
         {
             return usize::MAX;
@@ -151,7 +154,7 @@ impl Document {
         if patch.removal.is_some() && patch.created.is_empty() && !patch.erased_elements {
             return self.fm_bound;
         }
-        if patch.member_property.is_some() || !patch.scene_visibility.roots.is_empty() || patch.scenes.is_some() || patch.texture.is_some() || patch.site.is_some() || patch.replaced_group.is_some() || patch.member_edit.is_some() || patch.regroup.is_some() || patch.relocation.is_some() || patch.replacement.is_some() || patch.placed_template.is_some() || patch.piece_swap.is_some()
+        if patch.member_property.is_some() || !patch.scene_visibility.roots.is_empty() || patch.scenes.is_some() || !patch.texture_changes.is_empty() || patch.site.is_some() || patch.replaced_group.is_some() || patch.member_edit.is_some() || patch.regroup.is_some() || patch.relocation.is_some() || patch.replacement.is_some() || patch.placed_template.is_some() || patch.piece_swap.is_some()
             || !patch.forks.is_empty()
             // A new extension or topology reference on a shared mesh
             // can also change the records of every untouched placement.

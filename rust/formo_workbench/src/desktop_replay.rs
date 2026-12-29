@@ -182,6 +182,11 @@ impl Suites {
                     | "reference-turn"
                     | "reference-scale"
                     | "reference-lock"
+                    | "reference-explode"
+                    | "reference-remove"
+                    | "reference-group"
+                    | "reference-multi"
+                    | "reference-review"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -3765,7 +3770,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 13120 {
+        while n == 0 && self.clipboard_phase < 13789 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3974,7 +3979,12 @@ impl Replay {
                 12624..=12744 => ("reference-size", 12745),
                 12745..=12875 => ("reference-turn", 12876),
                 12876..=13005 => ("reference-scale", 13006),
-                _ => ("reference-lock", 13120),
+                13006..=13119 => ("reference-lock", 13120),
+                13120..=13239 => ("reference-explode", 13240),
+                13240..=13372 => ("reference-remove", 13373),
+                13373..=13506 => ("reference-group", 13507),
+                13507..=13656 => ("reference-multi", 13657),
+                _ => ("reference-review", 13789),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4114,6 +4124,11 @@ impl Replay {
                 "reference-move" => self.reference_move_cycle(ctx, raw, self.clipboard_phase - 12523)?,
                 "reference-opacity" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12402, false)?,
                 "reference-lock" => self.reference_lock_cycle(ctx, raw, self.clipboard_phase - 13006)?,
+                "reference-explode" => self.reference_explode_cycle(ctx, raw, self.clipboard_phase - 13120)?,
+                "reference-multi" => self.reference_multi_cycle(ctx, raw, self.clipboard_phase - 13507, "reference-multi.fm")?,
+                "reference-review" => self.reference_review_cycle(ctx, raw, self.clipboard_phase - 13657)?,
+                "reference-group" => self.reference_group_cycle(ctx, raw, self.clipboard_phase - 13373)?,
+                "reference-remove" => self.reference_remove_cycle(ctx, raw, self.clipboard_phase - 13240)?,
                 "reference-scale" => self.reference_scale_cycle(ctx, raw, self.clipboard_phase - 12876)?,
                 "reference-turn" => self.reference_turn_cycle(ctx, raw, self.clipboard_phase - 12745)?,
                 "reference-size" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12624, true)?,
@@ -4469,6 +4484,11 @@ impl Replay {
                     | "reference-turn"
                     | "reference-scale"
                     | "reference-lock"
+                    | "reference-explode"
+                    | "reference-remove"
+                    | "reference-group"
+                    | "reference-multi"
+                    | "reference-review"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"

@@ -6,6 +6,48 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M310 · 多张底图的确认、炸开和锁定
+
+- D16t、D16u。多选未锁定的底图，按 Delete 或 Ctrl+Shift+G 核对图片名和图层。回车不会确认，Esc 保留选区。删除仅移除放置，炸开会为每张图建立单独的双面贴图组。右键可一起锁定。每次操作只需一次撤销。散图复制和阵列仍先封组，尺寸与透明度要求单选。
+- 内核 9 组 175 项、工作台无窗口 1257 项通过，含 31 项底图交互，52 项默认忽略。API 6 项、CLI connected_room、调试版与回放构建、WebAssembly 库检查通过，保留原有 set_scene 警告。
+- 增量 qa-20261226-160033 4 套通过，DX12 第 3 次尝试恢复。补入锁定和通用炸开后 qa-20261226-160854 7 套通过，核对两张确认框截图，7 份 FM 归一一致。底图大类全量 qa-20261226-161232 通过 217 个具名套件及最后 75 号步骤，包含连续房间两面开洞、移动洞边与重开。排除 replay.fm 并归一随机标识和证明值后，297 份 FM 与基线一致。Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。日志确认均未获得系统焦点。普通前台键鼠、其他后端及干净机器待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M310-20261226-161221/formo_workbench.exe`。同目录 reference-review.fm 可分别移动两组。47 份样例只读打开，哈希不变。检查点 `checkpoint/formo-M310-20261226-161221`。接续先核对期间变更，再查 U2h 朝向相机的图片组。只用隔离模型，保留 D13d 和 IFC 限制。单客户端，本次 Goal 周期禁止弹出置顶或抢焦点，无窗口优先，仅用 FORMO_QA_BACKGROUND=1 做受影响场景增量，大类结束再全量。未发布，Alpha 范围不变。
+
+## M309 · 多图共轴旋转和共同缩放框
+
+- D16s。多选散图后可按 Q 或 S，也能右键选择旋转或缩放。Q 保留共同中心、方向和有符号角度。S 按世界轴显示公共框，支持拖动、中心切换、等比、整体长度、负倍率和改填。单图沿自身轴缩放。某张斜图需要剪切时整笔拒绝。没有新增文件版本。
+- 内核 9 组 172 项通过，工作台无窗口 1255 通过、52 默认忽略，其中 29 项为底图输入。API 6、CLI connected_room、桌面与回放构建、WebAssembly 库检查通过，Web 保留既有 set_scene 警告。后台 qa-20261226-154712 的 reference-multi 150 步通过。解组后拖动预览，输入 0.75 再改为 0.5，转 180°，撤销旋转、缩放和解组。检查两张图的预览像素和完整场景。
+- 最终增量 qa-20261226-155018 共 23 套通过，含图片、整件与实例变换、选取、材质、历史、图层和连续房间。排除 replay.fm，归一随机标识与证明值后 25 份 FM 与已有样本一致。Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点。普通鼠标、其他后端及干净机器待验。
+- 本地调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M309-20261226-155427/formo_workbench.exe`，打开 reference-multi.fm 后点选组件并按 Ctrl+Shift+G 试用。46 份 FM 经 CLI 只读核验且哈希不变。检查点 `checkpoint/formo-M309-20261226-155427`。接续先比较期间修改，再从 D16t 多图按名确认移除开始。本次 Goal 周期保持单客户端，无窗口优先，禁止弹出置顶、切换前台或抢焦点。仅以 FORMO_QA_BACKGROUND=1 回放受影响场景，图片大类完成再后台全量。未发布，Alpha 范围不变。
+
+## M308 · 多张底图一起移动、建组和还原
+
+- D16r。Ctrl 加选，Shift 切换，Ctrl+Shift 减选。左到右框选整张，右到左选相交。M 指定共同基点，拖动或输入位移，Esc 取消，Ctrl+Z 一次撤销。Ctrl+G 建组、G 命名组件，重开后点任一张选整组。Ctrl+Shift+G 还原这一实例的全部散图。单击或直接 M 可命中同平面描线，前方图片仍可选。
+- 单图定义保留 FM 37，多图定义需要 FM 38。按原顺序存图，保留图层和透明度，解组重名时分配独立材质。暂不混选几何，删除仍逐张按名确认。内核 9 组 170 项通过。工作台无窗口 1253 通过，52 默认忽略，含 27 项图片测试。API 6 和 CLI connected_room 通过。桌面、CLI、回放和 WebAssembly 库检查通过，Web 保留既有 set_scene 警告。
+- 初测 qa-20261226-152239 的 reference-multi 110 步通过，截图显示两个预览。最终增量 qa-20261226-152930 25 套通过，覆盖多图、单图、组件、图层、贴图、复制、选择、焦点、历史和连续房间。排除 replay.fm 并归一随机标识和证明值后，27 份 FM 与此前样本一致。Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，回放未取得系统焦点。普通前台鼠标、其他后端、干净机器待验。
+- 本地调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M308-20261226-153235/formo_workbench.exe`，同目录 reference-multi.fm 可试解组。46 份 FM 只读查询通过且哈希不变。检查点 `checkpoint/formo-M308-20261226-153235`。接续先比较期间修改，从 D16s 共轴旋转和公共缩放框开始。单客户端，无窗口优先。本次 Goal 周期内禁止测试窗口置顶或抢焦点。仅以 FORMO_QA_BACKGROUND=1 运行增量回放，图片大类完成再后台全量。未发布，Alpha 范围不变。
+
+## M307 · 单张底图建组、命名组件和解组
+
+- D16q。选中底图按 Ctrl+G 建组，按 G 命名组件，或使用右键菜单。组内保留图片，线框模式也显示。M 移动，Ctrl 切换复制，输入 2x 排列共享实例。根层级选中一个图片组或实例，按 Ctrl+Shift+G 恢复可单独修改尺寸和不透明度的底图。与“炸开图片”生成双面贴图组分开。多个散图暂不合选，尺寸调整前先解组。
+- 图片定义使用 FM 37。保留局部平面、图层、材质和不透明度，不加入自动焊接。跨项目复制按材质名核对像素和物理尺寸。内核 143 项通过，含缺图、旧版本、锁定、重复解组材质名、共享复制、旋转、重开和事务。工作台无窗口 1249 通过，52 默认忽略，含 23 项图片测试。API 6、CLI connected_room 通过。桌面、CLI、回放构建及 WebAssembly 库检查通过，后者保留既有 set_scene 警告。
+- 后台 qa-20261226-145817 的 reference-group 134 步通过，核对选中图片和线框截图。最终 qa-20261226-150742 增量 24 套通过，含实例、数值复制、粘贴、图片、混合选区、图层、焦点、历史和连续房间。排除 replay.fm，26 份 FM 与 145817、144109 和更早样本归一一致。Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点。普通前台鼠标、其他后端与干净机器待验。
+- 本地调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M307-20261226-151044/formo_workbench.exe`，可打开同目录 reference-group.fm。45 份 FM 经 CLI 只读核验，哈希不变。检查点 `checkpoint/formo-M307-20261226-151044`。接续先核对期间改动，再从 D16r 多图选择与移动继续，另查散图复制。单客户端、无窗口优先，用户本次 Goal 周期内禁止测试窗口置顶或抢焦点，只用 FORMO_QA_BACKGROUND=1 运行增量回放。图片大类完成再后台全量。未发布，Alpha 范围不变。
+
+## M306 · 按名称确认移除单张底图
+
+- D16p。选中图片后按 Delete 或右键“删除图片…”。对单图锁定的底图，可在其范围内右键按图名“解锁并删除图片…”。两种确认都绑定文档会话、版本、图层、图块和单图锁状态。图层锁仍生效。一次撤销恢复图片顺序与锁定状态。保留重叠处的局部面选区，E 擦描线时不会移除整张图片。原文件、原图块和调淡材质均保留。当前只接入单张根层级图片。
+- material_images、history、fm_attributes 共 52 项通过，覆盖三图叠放、双面涂装、透明度、拒绝过期、无权限和错误锁状态、撤销重做及 FM 重开。旧不透明度用例预期 Delete 不可用，改为断言只打开图片确认框并能取消。工作台无窗口 1247 通过、52 默认忽略，含 21 项图片测试。API 6 和 CLI connected_room 通过。桌面、回放、CLI 和 WebAssembly 库检查通过，后者有既有 set_scene 未使用警告。
+- 后台 qa-20261226-143909 共 133 步，核对解锁并删除的确认框截图，重开后从保留下来的面重新取样。qa-20261226-144109 增量 20 套通过，含混合删除、组显示、图片、涂装、选择、图层、焦点、历史和连续房间。排除 replay.fm，22 份 FM 与 143909、143009 和更早样本归一一致。Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点。普通键鼠、其他后端待验。
+- 本地调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M306-20261226-144020/formo_workbench.exe`，同目录 reference-remove.fm 可试取样。44 份 FM 经 CLI 只读核验，哈希不变。检查点 `checkpoint/formo-M306-20261226-144020`。接续先核对期间修改，再查 D16q 保留底图身份的组、命名组件与解组。用户本次 Goal 周期内正在使用电脑，禁止抢焦点或置顶。单客户端、无窗口优先，回放仅 FORMO_QA_BACKGROUND=1，图片大类完成再后台全量。Alpha 范围不变。
+
+## M305 · 炸开底图为独立贴图组
+
+- D16o。右键底图选“炸开图片”，核对名称后点“炸开”。在原位选中新组，组的图层继承图片，默认层的网格成员含一张双面贴图的面。可以按 M 移开，不与描线和邻面合并。Esc 取消。原始图块和其他面的涂装保留，半透明图片按取样规则使用调淡材质。旧版可一次处理多张，当前入口限单张，另保留明确确认。
+- 内核 material_images、history、fm_attributes 共 51 项通过。覆盖镜像、斜面、透明像素、图层、单图锁、过期版本、权限、精度拒绝、原子回滚、撤销重做及重开。无窗口工作台 1244 通过，52 默认忽略。API 6 和 CLI connected_room 通过。独立桌面、回放、CLI 和 WebAssembly 库编译通过，后者保留既有 set_scene 未使用警告。
+- 后台增量 qa-20261226-142720 完成 120 步，核对顶视和底视截图、露出部分像素和保存重开后的 M。142613 和 142648 遇到回放误把外层容器当成贴图网格，改为沿子成员的 proto 取面后通过。未更改生产模型来适配断言。qa-20261226-143009 的 18 套增量覆盖图片、取样、组显示、贴图定位、选择、图层、焦点、保存历史和连续房间。排除 replay.fm，20 份 FM 与 142720、141638 和更早样本归一一致。Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点。普通键鼠和其他后端待验。
+- 本地调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M305-20261226-142900/formo_workbench.exe`，同目录 reference-explode.fm。43 份 FM 经 CLI 只读核验，哈希不变。检查点 `checkpoint/formo-M305-20261226-142900`。接续先核对期间修改，再做 D16p 单图删除的确认与隔离、D16q 保留底图身份的组与组件。本次 Goal 周期禁止置顶或抢焦点。单客户端、无窗口优先，窗口仅 FORMO_QA_BACKGROUND=1，图片大类完成后再后台全量。Alpha 范围不变。
+
 ## M304 · 锁定单张底图并穿透选择
 
 - D16n。锁定后清除底图选中态，选择、M、Q、S 跳过锁定图，仍可沿底图及边界推断。叠图先排除锁定图再比较深度。与旧版一致，有面时优先按可选内容取样，无面时可取露出的锁定图。右键在下方对象的菜单内按名解锁，成功后选中图片。同层的其他图保持可编辑，图层锁和可见性继续生效。
@@ -457,7 +499,13 @@
 |D16l|选中图片按 Q，指定中心和转轴，把平面底图转成立面，检验方向、比例和新取样|400d6bda^ 的 tools/rotate.py 调用 core/history.py 的 RotateImagePlanesCommand。原点绕中心转动，两条边向量跟随转动|M302 原生根层级单图。reference_image、viewport、modeling_tools 与内核 textures 共用同一旋转计算。支持预选、直接拾取、拖轴、锁轴、输入角度和 Esc。保留已有面 UV，复制模式和锁定图层拒绝写入。普通鼠标待验。|
 |D16m|选一张底图按 S，拖动缩放手柄，检查固定点、像素比例、取样、历史和重开|400d6bda^ 的 tools/scale.py 将锚点、倍率和局部坐标轴传给 core/history.py 的 ScaleImagePlanesCommand|M303。viewport_edit、reference_image 和内核 textures、document/redraw 支持单图局部轴八手柄、Ctrl 中心、Shift 等比、数值、镜像及连续改值，一次撤销。原涂装不变。D16k 恢复像素比例，S 可独立拉伸。material_images、native_reference_image_scale 和 reference-scale 覆盖。普通鼠标待验。|
 |D16n|右键锁定底图，在图上绘制，点选穿透，重开后右键解锁|400d6bda^ 的 views/main_window.py::_on_toggle_image_lock、_unlock_image 和 core/image_plane.py::to_dict。views/viewport/image_planes.py::pick_image_plane 跳过锁定图，projection.py 仍用 image_plane_at 推断。旧版 tools/paint.py 在无面处仍能取样。|M304。viewport_image_trace.rs 在比较深度前过滤不可选底图。actions.rs、reference_image.rs 与内核 batch、fm 负责菜单、权限、历史和保存。锁定后主动取消选中，保留绘图平面与边界，右键按名解锁即选中。material_images、native_reference_image_lock、reference-lock 覆盖同层隔离、两图重叠、穿透、取样、重开和改动回滚。普通鼠标待验。|
-|D16o|右键炸开底图，查看正反纹理和已有相邻几何，一步撤销|400d6bda^ 的 views/main_window.py::_on_explode_image 和 core/image_plane.py::as_group。转成独立组内的双面贴图面，继承图层|待迁移。核对旧版图片成组与组件入口、透明度、镜像、已有材质和权限要求。保护原文件及历史。|
+|D16o|右键炸开底图，查看正反纹理和已有相邻几何，一步撤销|400d6bda^ 的 views/main_window.py::_on_explode_image 和 core/image_plane.py::as_group。转成独立组内的双面贴图面，继承图层|M305。右键炸开图片，核对图名后确认。reference_image、native、batch 和 textures 按图片平面生成独立组内的单面网格，双面贴图，继承图层。material_images、native_reference_image_explode 和 reference-explode 验证透明度、镜像、斜面、权限、取消、已有涂装、历史、重开、双面像素和 M 移动。当前一次一张，多图待验收。|
+|D16p|选取一张底图按 Delete，右键删除或橡皮擦命中，取消与确认，核对原材质和描图|400d6bda^ 的 views/main_window.py 删除选区，_delete_image 从锁定图右键触发。tests/test_image_plane.py 验证锁定图被面挡住时右键仍可访问。core/history.py::DeleteImagePlanesCommand 记录底图顺序。注释提到橡皮擦，tools/eraser.py 未发现直接处理图片的证据|M306。actions、reference_image、native、batch。Delete 和右键均核对单张图片名和图层，锁定图单列“解锁并删除”，一次撤销。图层锁不可越过。对照 [SketchUp 实体菜单](https://help.sketchup.com/en/context-menu-items-entities) 与[橡皮擦](https://help.sketchup.com/en/sketchup/erasing-and-undoing)，E 仍作用于描线等对象，未把底图加到划擦目标。material_images 和 native_reference_image 覆盖顺序、涂装、过期确认、边线隔离和重做权限。多选见 D16t。|
+|D16q|单张底图按 Ctrl+G 建组、G 命名组件。重开，移动后按 Ctrl+Shift+G 解组，检查线框、共享实例和撤销|400d6bda^ 的 views/main_window.py::_on_make_group、_on_make_component、core/history.py::MakeImageGroupCommand、tests/test_image_plane.py、views/viewport/image_planes.py 保留图片身份和实例位置|M307。actions、reference_image、viewport_native、batch、geometry、fm_input。根层级单图可建组或转组件，按实例移动、解组，定义保存为 FM 37。边框高亮，图片没有可编辑点边面，不自动焊接。material_images、native_reference_image、reference-group 覆盖重开、原图层和透明度、重名分离、线框和带贴图邻面。尺寸和透明度须先解组。旧 Qt 组导入与 U2h 朝向相机另查。|
+|D16r|Ctrl 加选、Shift 切换、Ctrl+Shift 减选，左右框选图片。按 M 预览、取消和输入位移，Ctrl+G 建组或 G 命名，重开后 Ctrl+Shift+G 解组|[SketchUp 桌面选择](https://help.sketchup.com/en/sketchup/selecting-geometry) 仅作修饰键和框选方向参考。400d6bda^ 的 tools/move.py::gather_images、MoveImagePlanesCommand、views/main_window.py 和 MakeImageGroupCommand 支持成批移动及纯图片组|M308。reference_image.rs、viewport_image_trace.rs、batch.rs 与 FM 38 按原顺序处理整组选图。修复散图遮住同面描线拾取，保留前方图片。锁图跳过，几何和散图分选，当时仅有单张按名确认，后续见 D16t。material_images、native_reference_image_multi、trace_edge 和后台 reference-multi 覆盖预览与历史、共享图层和重开。普通鼠标待验。|
+|D16s|多选散图，Q 选共同轴心和角度，S 拖共同框、切中心和改填整体尺寸。取消、撤销、重做、重开|400d6bda^ 的 tools/rotate.py、tools/scale.py 对选图列表调用 RotateImagePlanesCommand、ScaleImagePlanesCommand。Qt 在默认坐标下对多张图的全部角点取共同框|M309。reference_image、viewport、ReferenceBox、batch、document/redraw 共用世界轴包围盒。单图保留局部轴。斜图剪切整笔拒绝。material_images、native_reference_image_multi 和 reference-multi 覆盖共同基点、改填、锁定、镜像、两张预览、历史和重开。普通鼠标待验。|
+|D16t|多选散图按 Delete 或 Ctrl+Shift+G，核对全部名称和图层。回车、Esc、确认、撤销、重做、保存重开后移动一组|400d6bda^ 的 views/main_window.py 6426–6428 和 12095–12106 按列表删除或转换。tools/move.py::_make_copy_builder 不含散图|M310。actions、reference_image、native、batch 按原会话、修订和选区核对清单。须点击确认。删除仅移除放置，保留材质和描图。炸开每图生成一个双面贴图组，一次撤销全部。material_images、native_reference_image_multi 和后台 reference-review 覆盖权限、贴图总量、末项失败回滚、取消、历史和重开。散图直接复制和阵列无旧版依据，先封组。普通鼠标待验。|
+|D16u|单选与多选的通用炸开入口。框选多图右键锁定，再撤销。检查先前锁定的图|400d6bda^ 的 views/main_window.py 5859–5869 转发炸开，6727–6740 右键菜单，12110–12118 锁定多图。11861–11899 改尺寸或透明度时用选区首图|M310。actions、reference_image 和 lock_reference_images。Ctrl+Shift+G 与右键走相同确认。批量锁定后清空选区，不改变原锁。尺寸和透明度要求单选，避免误改首图。material_images、native_reference_image_multi_lock、后台 reference-review、reference-lock 和 reference-group 通过。普通鼠标待验。|
 |U3|B 涂装与 Alt 取色|新 UI 现有材质栏|brush_and_eyedropper 通过，正反面分别涂色，重开后两侧和相邻面独立。brush_uses_all 验证跨网格选面整批撤销|
 |V1|拖动阈值、指针丢失、切换视口|views/viewport/interaction.py|viewport.rs 的 transform_drag、viewport_uses_owned_gestures 和 view_grid.rs 的 split_snapshots、layout_preserves 覆盖。已禁止非活动窗格悬停递交局部拾取或拖动。普通窗口最小化恢复和跨窗格拖动见 V1b，按住鼠标切窗待验|
 |V1a|预选面，M 按住拖动，窗口失焦和恢复后立即松手。另试按下时失焦，恢复后稍晚才松手|V1 取消手势的约定。一次输入可能包含失焦、恢复和松手，最后的焦点值不能判断手势是否连续|M212。旧路径会误提交一次移动，按下和失焦同帧时还可能误选面。view_grid.rs 发现失焦事件就中断这帧的窗格输入，viewport.rs 忽略旧松手。interrupted_drag、interrupted_press 先失败后通过，覆盖再次拖动、撤销、Shift 调焦和下一次单击。系统实际切窗仍待手测。|
@@ -544,7 +592,7 @@
 |U2k|点一行锁图标，选多行后点锁，再逐行解锁。检查单边混选及隐藏行|400d6bda^ views/outliner.py toggle_locked。原生内核禁止把只读项当作可写的选中对象|M247。恢复顶层对象锁图标。锁定多行合为一步，锁定后退出可编辑选区。修复与隐藏行混选时 Lock 只锁可见行。局部选区不升级为整件。锁定项逐行解锁，顶层全部解锁见 U2m。tree_lock_、tree-lock。|
 |U2j|折叠父组，搜索子项。清空查询，进入组，选中单边再折叠，M 移动 125 mm。检查全部折叠和展开|400d6bda^ 的 views/outliner.py _all_expanded、_collapse_all、_expand_all。组、图层标题都参与，文档根保留|M246。inspector.rs、outliner_order.rs 按对象编号管理展开状态。搜索暂时展开，进入组沿当前路径展开。展开箭头与选中对象分开。tree_branch_、tree-branch 覆盖折叠后局部编辑、同组组件、隐藏行、历史和 FM 重开。|
 |U2i|按名称、图层、模型顺序切换，点图层标题，搜索、Shift 连选后按 F2 编号|400d6bda^ 的 views/outliner.py _display_walk、_make_heads 和 core/outliner.py walk_by_name、walk_by_layer。按显示顺序编号|M245。outliner_order.rs 复用 layer_order.rs 的数字排序和图层次序。保持父子关系和相等键顺序。图层标题不选中几何。修复 F2 预览仍按文档次序编号的问题。tree_order_、tree-order 覆盖中英文、搜索、折叠、范围、组件、编号、历史和重开。图层目录不在原生文档中。|
-|U2h|在模型结构中按名称、图层或类型搜索，使用 * 和 ?，选择状态并反向筛选。选原有单边，Ctrl 点筛出的组件，检查移动范围|400d6bda^ 的 views/outliner.py _row_passes_state、_filter_sections 和 core/outliner.py text_matches、filter_keep。行状态继承父组，图层隐藏另计|M244。inspector.rs、outliner_filter.rs、annotations.rs 复用当前搜索框、下拉菜单和剖面行。反向筛选作用于文字和状态的交集。保留父组路径，范围选择只计算命中项。400d6bda^ 的 core/outliner.py::kind 仅将 billboard 组归为图片。朝向相机的图片组与 IFC 分类仍待迁移。平面参考图和贴图均不计作这类组。tree_filter_、tree-filter 覆盖。|
+|U2h|在模型结构中按名称、图层或类型搜索，使用 * 和 ?，选择状态并反向筛选。选原有单边，Ctrl 点筛出的组件，检查移动范围|400d6bda^ 的 views/outliner.py _row_passes_state、_filter_sections 和 core/outliner.py text_matches、filter_keep。行状态继承父组，图层隐藏另计|M244。inspector.rs、outliner_filter.rs、annotations.rs 复用当前搜索框、下拉菜单和剖面行。反向筛选作用于文字和状态的交集。保留父组路径，范围选择只计算命中项。400d6bda^ 的 core/outliner.py::kind 仅将 billboard 组归为图片。朝向相机的图片组与 IFC 分类仍待迁移。平面参考图和贴图均不计作这类组。M310 将 billboard 的 true、mesh 和 ifc 分别加到隔离对照副本，CLI 均拒绝且文件不变，原样对照通过。实际 Qt 导入待验。tree_filter_、tree-filter 覆盖。|
 |U2g|点大纲对象行后上下换行、Home 和 End 到首尾、Page Up 和 Page Down 翻页，Shift 连选和反向收缩。检查搜索结果、隐藏行、锁层及父组隔离，再 Ctrl+G|400d6bda^ 的 views/outliner.py 中 _TREE_KEYS、ExtendedSelection、_on_tree_selection 限同路径。当前独立版须主动进入父组|M243。app.rs 和 inspector.rs 只对当前编辑层可选的匹配行计算范围。按住 Shift 点另一行或按导航键可调整范围。局部混选不自动转整行。tree_navigation_、tree-range 验证层级、过滤、锁层、封组、历史和重开。上下键由大纲接管时取消界面框架的二次焦点移动。|
 |U2f|在选择工具下点大纲对象行。空格隐藏和显示，Enter 进入组或组件，Esc 退出，F2 单项或批量改名。切回视口再试|400d6bda^ 的 views/outliner.py 中 _TREE_KEYS、keyPressEvent、open_item、toggle_hidden。剖面与图层分别见 D11r、U2d|M242。app.rs、inspector.rs 将焦点和对象行绑定，使用原命令和可用条件。混选局部时隐藏选区，隐藏行混选禁止 Enter 只进可见项。按住空格不会重复修改。窗口失焦、换文档、切编辑范围或重新点选后不沿用旧行。tree_keys_ 和 tree-keys 覆盖。组合键及建模工具保持原行为。|
 |U2e|选边，点其他图层左侧的铅笔，按 M 后取消，画一个独立矩形。隐藏、锁定或撤销后检查活动层，保存重开|400d6bda^ views/layers_panel.py 的 _pencil_icon 和 set_active。高亮行和新绘制目标是两件事|M191。inspector.rs 复用实心与空心铅笔、ActivateLayer。单独设活动层或改名保留局部选择，其他影响可见性的操作继续重查。见 active_layer_switch 和 layer-active。|

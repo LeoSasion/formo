@@ -138,6 +138,9 @@ fn invalid() -> Failure {
 /// FM and workbench builders allocate vertices on first use in the edge list.
 /// Translate every original face ring to those same ordinals.
 pub(super) fn local(mesh: &Mesh) -> Result<MeshTopology> {
+    if mesh.pictures().is_some() {
+        return fail("reference_image", "Pictures have no editable topology.");
+    }
     local_wire(&mesh.wire())
 }
 

@@ -56,8 +56,12 @@ pub(in crate::model) struct ResourceRename {
 
 impl ResourceRename {
     pub(super) fn plan(doc: &Document, kind: ResourceKind, old: &str, new: &str) -> Result<Self> {
+        let picture_uses = |p: &super::super::textures::Reference| match kind {
+            ResourceKind::Material => p.material == old,
+            ResourceKind::Layer => p.layer == old,
+        };
         let uses = |mesh: &Mesh| {
-            mesh.attributes()
+            mesh.pictures().is_some_and(|images| images.iter().any(picture_uses)) || mesh.attributes()
                 .is_some_and(|table| kind.references(table).any(|(key, _)| key == old))
         };
         // Reject excessive expansion before allocating replacement strings.
@@ -79,6 +83,11 @@ impl ResourceRename {
                 }
             }
             if let Some(mesh) = row.mesh.as_ref().filter(|m| uses(m)) {
+                if let Some(images) = mesh.pictures() {
+                    for _ in images.iter().filter(|p| picture_uses(p)) { charge()?; }
+                    definitions.insert(row.object.id.clone());
+                    continue;
+                }
                 let attrs = mesh.attributes().unwrap();
                 for (_, protected) in kind.references(attrs).filter(|(key, _)| *key == old) {
                     if protected {
@@ -90,6 +99,9 @@ impl ResourceRename {
             }
         }
         for row in &doc.kept {
+            if let Some(images) = row.mesh.as_ref().and_then(Mesh::pictures) {
+                for _ in images.iter().filter(|p| picture_uses(p)) { charge()?; }
+            }
             if let Some(attrs) = row.mesh.as_ref().and_then(Mesh::attributes) {
                 for _ in kind.references(attrs).filter(|(key, _)| *key == old) {
                     charge()?;
@@ -100,6 +112,16 @@ impl ResourceRename {
         // must share the very same immutable edits on both sides of history.
         // In particular, reversing a preview must restore the original handles.
         let revised = |mesh: &Mesh| -> Result<[Mesh; 2]> {
+            if let Some(images) = mesh.pictures() {
+                let mut revised = images.to_vec();
+                for picture in revised.iter_mut().filter(|p| picture_uses(p)) {
+                    match kind {
+                        ResourceKind::Layer => picture.layer = new.to_owned(),
+                        ResourceKind::Material => picture.material = new.to_owned(),
+                    }
+                }
+                return Ok([mesh.clone(), Mesh::from_pictures(revised)]);
+            }
             let mut table = mesh.attributes().unwrap().clone();
             let replace = |value: &mut Option<String>| {
                 if let Some(label) = value.as_mut().filter(|s| s.as_str() == old) {
@@ -176,10 +198,9 @@ impl ResourceRename {
             meshes,
             definitions,
             placements,
-            reference_images: doc.reference_images.iter().any(|r| match kind {
-                ResourceKind::Layer => r.layer == old,
-                ResourceKind::Material => r.material == old,
-            }),
+            reference_images: doc.reference_images.iter().any(picture_uses)
+                || hierarchy::walk(&doc.objects).chain(&doc.kept)
+                    .any(|row| row.mesh.as_ref().and_then(Mesh::pictures).is_some_and(|images| images.iter().any(picture_uses))),
             guides: kind == ResourceKind::Layer
                 && doc.guides.iter().any(|g| g.layer.as_deref() == Some(old)),
             labels: kind == ResourceKind::Layer

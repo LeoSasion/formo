@@ -473,7 +473,7 @@ impl Document {
         if let Some(change) = &mut patch.leader {
             change.toggle(&mut self.labels);
         }
-        if let Some(c) = &mut patch.texture {
+        for c in &mut patch.texture_changes {
             self.textures.swap(c);
         }
         if let Some(rows) = &mut patch.reference_images {
@@ -625,7 +625,7 @@ impl Document {
         if let Some(change) = &mut patch.leader {
             change.toggle(&mut self.labels);
         }
-        if let Some(c) = &mut patch.texture {
+        for c in &mut patch.texture_changes {
             self.textures.swap(c);
         }
         if let Some(rows) = &mut patch.reference_images {
@@ -1024,7 +1024,16 @@ impl Document {
             if patch.dimension_edit.is_some() && !check_drawing {
                 super::dimensions::check_labels(&self.dimensions)?;
             }
-            if let Some(change) = patch.texture.as_ref().filter(|c| c.removing) {
+            if !patch.texture_changes.is_empty() {
+                let names: std::collections::HashSet<_> = patch.texture_changes.iter().map(|c| &c.name).collect();
+                if super::hierarchy::walk(&self.objects).chain(&self.kept)
+                    .filter_map(|o| o.mesh.as_ref()?.pictures()).flatten()
+                    .any(|p| names.contains(&p.material))
+                {
+                    return fail("reference_image", "Keep the grouped picture texture intact.");
+                }
+            }
+            for change in patch.texture_changes.iter().filter(|c| c.removing) {
                 if super::hierarchy::walk(&self.objects).chain(&self.kept)
                     .filter_map(|o| o.mesh.as_ref()?.attributes())
                     .any(|a| {
@@ -1209,9 +1218,10 @@ impl Host for Document {
                     e.patch.dimension_edit,
                     Some(super::dimensions::Change::Remove { .. })
                 )
+                || e.patch.reference_images.as_ref().is_some_and(|rows| rows.len() < self.reference_images.len())
                 || e.patch.removes_section
                 || e.patch.removes_scene
-                || e.patch.texture.as_ref().is_some_and(|c| c.removing)
+                || e.patch.texture_changes.iter().any(|c| c.removing)
                 || e.patch.lines.as_ref().is_some_and(|next| {
                     next.custom.len() < self.lines.custom.len()
                 })
@@ -1515,6 +1525,10 @@ impl Host for Document {
         Ok(mesh.is_solid().then(|| mesh.clone()))
     }
 
+    fn pictures(&self, owner: &str) -> Option<&[super::textures::Reference]> {
+        self.local_mesh(owner).ok()?.pictures()
+    }
+
     fn local_measurement(&self, id: &str) -> Result<super::geometry::Extent> {
         if self.is_container(id) {
             return fail(
@@ -1570,7 +1584,11 @@ impl Host for Document {
         if self.shared.contains_key(id) && scope != Some(formo_api::ComponentScope::Instance) {
             return fail("definition_conflict", "The definition has nested uses.");
         }
-        Ok(Some(staged.unwrap_or(self.local_mesh(id)?).clone()))
+        let mesh = staged.unwrap_or(self.local_mesh(id)?);
+        if mesh.pictures().is_some() {
+            return fail("reference_image", "Pictures have no editable topology.");
+        }
+        Ok(Some(mesh.clone()))
     }
 
     fn surface(
@@ -1606,6 +1624,7 @@ impl Host for Document {
             return Ok(());
         }
         if self.site.routes.is_empty()
+            && patch.texture_changes.is_empty()
             && patch.dimension_edit.is_none()
             && !(patch.moves_dimensions() || self.window.is_some() && patch.affects_drawing())
             && self.next_fm_bound(&patch) <= self.fm_budget()

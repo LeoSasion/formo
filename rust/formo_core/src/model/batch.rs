@@ -1559,6 +1559,10 @@ impl<'a, H: Host> Batch<'a, H> {
     /// Resolve resource references against this recipe's effective palette.
     /// Check the old layers too: a replacement may not evade a lock by clearing it.
     fn check_mesh_labels(&self, mesh: &Mesh) -> Result<()> {
+        if let Some(images) = mesh.pictures() {
+            for image in images { self.writable_layer(&image.layer)?; }
+            return Ok(());
+        }
         let Some(table) = mesh.attributes() else {
             return self.require_default_layer();
         };
@@ -1598,12 +1602,7 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(())
     }
 
-    fn edit_reference(
-        &mut self,
-        name: &str,
-        unlocking: bool,
-        edit: impl FnOnce(&mut super::textures::Reference, &super::textures::Tile) -> Result<()>,
-    ) -> Result<Outcome> {
+    fn reference_index(&self, name: &str, unlocking: bool) -> Result<usize> {
         let rows = self.host.reference_images().unwrap_or_default();
         let Some(index) = rows.iter().position(|r| r.material == name) else {
             return fail("reference_image", "Pick a placed reference image.");
@@ -1612,6 +1611,230 @@ impl<'a, H: Host> Batch<'a, H> {
         if rows[index].locked != unlocking {
             return fail("reference_lock", "Check the image lock before editing.");
         }
+        Ok(index)
+    }
+
+    fn detach_reference(&mut self, name: &str, unlock: bool) -> Result<super::textures::Reference> {
+        let index = self.reference_index(name, unlock)?;
+        let mut rows = self.host.reference_images().unwrap_or_default().to_vec();
+        let image = rows.remove(index);
+        self.patch.reference_images = Some(rows);
+        Ok(image)
+    }
+
+    // Validate all original rows before staging any replacement. Selection
+    // order must not change the stacking order of the resulting groups.
+    fn take_references(&mut self, names: &[String]) -> Result<Vec<super::textures::Reference>> {
+        let selected = self.reference_indices(names)?;
+        let (mut images, mut loose) = (Vec::with_capacity(names.len()), Vec::new());
+        for (i, row) in self.host.reference_images().unwrap_or_default().iter().enumerate() {
+            if selected.contains(&i) {
+                images.push(row.clone());
+            } else {
+                loose.push(row.clone());
+            }
+        }
+        self.patch.reference_images = Some(loose);
+        Ok(images)
+    }
+
+    fn group_references(&mut self, names: Vec<String>, component: Option<String>) -> Result<Outcome> {
+        let mut images = self.take_references(&names)?;
+        let id = self.new_root_id(None)?;
+        let shared = component.is_some();
+        let label = component.or_else(|| (images.len() == 1).then(|| images[0].material.clone()));
+        let mut object = self.placement_record(id, label, [0.;3], "Group", None)?;
+        if images.iter().all(|image| image.layer == images[0].layer) {
+            object.layer = layer_label(&images[0].layer);
+        } else {
+            self.require_default_layer()?;
+            object.layer = None;
+        }
+        let origin = super::geometry::precise_point(images[0].origin, "Check the picture origin.")?;
+        object.translation = Some(origin);
+        if shared {
+            object.prototype_id = Some(object.id.clone());
+        }
+        let transform = formo_api::Placement { origin, frame: Orientation::from(&object).rows() };
+        let single = images.len() == 1;
+        for image in &mut images {
+            let original = image.corners();
+            // FM 37 requires the single picture to sit exactly at the local origin.
+            image.origin = if single { [0.; 3] } else {
+                std::array::from_fn(|i| image.origin[i] - origin[i])
+            };
+            if image.placed(&transform)?.corners() != original || !image.valid(image.size()) || !image.precise_corners() {
+                return fail("precision", "Keep the original picture corners in the group.");
+            }
+        }
+        let mesh = Mesh::from_pictures(images);
+        placed(mesh.extent(), origin, (&object).into())?;
+        Ok(self.add_root(Creation { object, mesh: Some(mesh), container: None }).outcome())
+    }
+
+    fn ungroup_reference(&mut self, id: String) -> Result<Outcome> {
+        let object = self.writable(Target::Id { id: id.clone() })?;
+        let owner = object.prototype_id.as_deref().unwrap_or(&id);
+        let images = self.host.pictures(owner).ok_or_else(||
+            Failure::new("reference_image", "Select a picture group."))?;
+        let pose = formo_api::Placement {
+            origin: object.translation.ok_or_else(|| Failure::new("placement", "Choose a placed picture."))?,
+            frame: Orientation::from(&object).rows(),
+        };
+        let mut rows = self.host.reference_images().unwrap_or_default().to_vec();
+        if rows.len() + images.len() > super::textures::Reference::MAX_COUNT {
+            return fail("limit", "Too many placed pictures.");
+        }
+        // Count all newly named tiles together, sharing the immutable pixels.
+        let mut pending = None;
+        for source in images {
+            self.writable_layer(&source.layer)?;
+            let mut image = source.placed(&pose)?;
+            if rows.iter().any(|row| row.material == image.material) {
+                let prefix: String = image.material.chars().take(112).collect();
+                let key = (2..=257).map(|i| format!("{prefix} ({i})"))
+                    .find(|key| matches!(self.material(key), Ok(None)))
+                    .ok_or_else(|| Failure::new("limit", "Choose another picture name."))?;
+                let library = self.host.textures().ok_or_else(|| Failure::new("texture", "Missing library."))?;
+                let library = pending.get_or_insert_with(|| library.clone());
+                let tile = library.get(&image.material)
+                    .ok_or_else(|| Failure::new("texture", "Missing picture."))?.independent_tile();
+                let mut material = self.material(&image.material)?
+                    .ok_or_else(|| Failure::new("missing_material", "Keep the picture material."))?;
+                material.name = key.clone();
+                let change = library.add_sample(key.clone(), tile)?;
+                library.swap(&mut change.clone());
+                self.patch.texture_changes.push(change);
+                self.patch.materials.push(material);
+                image.material = key;
+            }
+            rows.push(image);
+        }
+        self.patch.reference_images = Some(rows);
+        self.remove_objects(vec![id])
+    }
+
+    fn reviewed_references(&mut self, names: &[String], explode: bool) -> Result<Outcome> {
+        if names.len() < 2 {
+            return fail("reference_image", "Review at least two different pictures.");
+        }
+        let images = self.take_references(names)?;
+        if !explode {
+            let items = images.iter().map(|image| {
+                self.material(&image.material)?.ok_or_else(||
+                    Failure::new("missing_material", "Keep the reference material."))
+            }).collect::<Result<Vec<_>>>()?;
+            return Ok(Outcome::Materials { total: items.len(), items });
+        }
+        // Accumulate new faded tiles against one budget, sharing source pixels.
+        let mut library = self.host.textures().cloned()
+            .ok_or_else(|| Failure::new("texture", "Missing library."))?;
+        let mut items = Vec::with_capacity(images.len());
+        for image in images {
+            let paint = if image.opacity < 100 {
+                let start = self.patch.texture_changes.len();
+                let name = self.faded_paint(&image.material, image.opacity, &library)?;
+                for change in &self.patch.texture_changes[start..] {
+                    library.swap(&mut change.clone());
+                }
+                name
+            } else {
+                image.material.clone()
+            };
+            items.push(self.picture_group(image, &paint)?.object.clone());
+        }
+        Ok(Outcome::Objects { total: items.len(), items })
+    }
+
+    fn picture_group(&mut self, image: super::textures::Reference, paint: &str) -> Result<&Creation> {
+        use super::hierarchy::Container;
+        let name = image.material.clone();
+        let mesh = image.textured_face(paint)?;
+        self.charge_mesh_copy(&mesh)?;
+        let id = self.new_root_id(None)?;
+        let mut root = self.placement_record(id, Some(name), [0.; 3], "", None)?;
+        root.layer = layer_label(&image.layer);
+        root.translation = Some(super::geometry::precise_point(
+            image.origin, "The image origin loses precision.",
+        )?);
+        root.child_count = 1;
+        placed(mesh.extent(), root.translation.unwrap(), (&root).into())?;
+        let id = self.child_id()?;
+        let mut child = self.placement_record(id, None, [0.; 3], "Mesh", None)?;
+        child.layer = None;
+        Ok(self.add_root(Creation {
+            object: root,
+            mesh: None,
+            container: Some(Box::new(Container {
+                source: None,
+                terrain: None,
+                text: None,
+                children: vec![Creation {
+                    object: child,
+                    mesh: Some(mesh),
+                    container: None,
+                }],
+            })),
+        }))
+    }
+
+    fn reference_indices(&self, names: &[String]) -> Result<std::collections::HashSet<usize>> {
+        if !(1..=super::textures::Reference::MAX_COUNT).contains(&names.len()) {
+            return fail("limit", "Select between 1 and 256 reference images.");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for name in names {
+            let index = self.reference_index(name, false)?;
+            if !seen.insert(index) {
+                return fail("reference_image", "Select each image just once.");
+            }
+        }
+        Ok(seen)
+    }
+
+    fn move_references(&mut self, names: &[String], delta: [f64; 3]) -> Result<Outcome> {
+        self.update_references(self.reference_indices(names)?, |row, tile| {
+            row.translated(delta, tile)
+                .ok_or_else(|| Failure::new("precision", "Check the distance and precision at the image corners."))
+        })
+    }
+
+    fn update_references(
+        &mut self,
+        indices: std::collections::HashSet<usize>,
+        edit: impl Fn(&super::textures::Reference, &super::textures::Tile) -> Result<super::textures::Reference>,
+    ) -> Result<Outcome> {
+        let mut rows = self.host.reference_images().unwrap_or_default().to_vec();
+        let mut items = Vec::with_capacity(indices.len());
+        let mut changed = false;
+        for (index, row) in rows.iter_mut().enumerate() {
+            if !indices.contains(&index) { continue; }
+            let name = &row.material;
+            let tile = self.host.textures().and_then(|library| library.get(name))
+                .ok_or_else(|| Failure::new("reference_image", "Keep the reference texture."))?;
+            items.push(self.material(name)?.ok_or_else(||
+                Failure::new("missing_material", "Keep the reference material."))?);
+            let next = edit(row, tile)?;
+            changed |= next.locked != row.locked || next.corners() != row.corners();
+            *row = next;
+        }
+        if !changed { return fail("unchanged", "Pictures are unchanged at display precision."); }
+        self.patch.reference_images = Some(rows);
+        Ok(if items.len() == 1 {
+            Outcome::Material { material: items.remove(0) }
+        } else {
+            Outcome::Materials { total: items.len(), items }
+        })
+    }
+
+    fn edit_reference(
+        &mut self,
+        name: &str,
+        unlocking: bool,
+        edit: impl FnOnce(&mut super::textures::Reference, &super::textures::Tile) -> Result<()>,
+    ) -> Result<Outcome> {
+        let index = self.reference_index(name, unlocking)?;
+        let rows = self.host.reference_images().unwrap_or_default();
         let tile = self.host.textures().and_then(|library| library.get(name))
             .ok_or_else(|| Failure::new("reference_image", "Keep the reference texture."))?;
         let material = self.material(name)?.ok_or_else(|| {
@@ -1632,13 +1855,19 @@ impl<'a, H: Host> Batch<'a, H> {
             }
             return Ok(name.clone());
         }
+        let library = self.host.textures().ok_or_else(|| Failure::new("texture", "Missing library."))?;
+        let name = self.faded_paint(source, percent, library)?;
+        self.sampled_reference = Some((source.to_owned(), percent, name.clone()));
+        Ok(name)
+    }
+
+    fn faded_paint(&mut self, source: &str, percent: u8, library: &super::textures::Library) -> Result<String> {
         let rows = self.host.reference_images().unwrap_or_default();
         if !(5..100).contains(&percent)
             || !rows.iter().any(|r| r.material == source && r.opacity == percent)
         {
             return fail("reference_image", "Sample the current reference again.");
         }
-        let library = self.host.textures().ok_or_else(|| Failure::new("texture", "Missing library."))?;
         let tile = library.get(source).ok_or_else(|| Failure::new("texture", "Missing pixels."))?;
         let faded = tile.faded(percent)?;
         let prefix: String = source.chars().take(104).collect();
@@ -1657,10 +1886,9 @@ impl<'a, H: Host> Batch<'a, H> {
                     continue;
                 }
             } else {
-                self.patch.texture = Some(library.add_sample(key.clone(), faded)?);
+                self.patch.texture_changes.push(library.add_sample(key.clone(), faded)?);
                 self.patch.materials.push(Material { name: key.clone(), rgb: Some([255; 3]) });
             }
-            self.sampled_reference = Some((source.to_owned(), percent, key.clone()));
             return Ok(key);
         }
         fail("limit", "Use another reference image name.")
@@ -2713,11 +2941,23 @@ impl<'a, H: Host> Batch<'a, H> {
                 material.name = new;
                 Ok(Outcome::Material { material })
             }
-            Step::MoveReferenceImage { material, delta } => self.edit_reference(&material, false, |row, tile| {
-                *row = row.translated(delta.map(|x| x * scale), tile)
-                    .ok_or_else(|| Failure::new("precision", "Check the distance and precision at the image corners."))?;
-                Ok(())
-            }),
+            Step::MoveReferenceImage { material, delta } =>
+                self.move_references(&[material], delta.map(|x| x * scale)),
+            Step::MoveReferenceImages { materials, delta } =>
+                self.move_references(&materials, delta.map(|x| x * scale)),
+            Step::RotateReferenceImages { materials, pivot, axis, degrees } => {
+                let pivot = pivot.map(|x| x * scale);
+                self.update_references(self.reference_indices(&materials)?, |row, tile| {
+                    row.rotated(pivot, axis, degrees, tile)
+                })
+            }
+            Step::ScaleReferenceImages { materials, anchor, factors } => {
+                let indices = self.reference_indices(&materials)?;
+                let rows = self.host.reference_images().unwrap_or_default();
+                let cage = super::textures::ReferenceBox::from_images(indices.iter().map(|&i| &rows[i]))
+                    .ok_or_else(|| Failure::new("scale", "Select at least two pictures."))?;
+                self.update_references(indices, |row, _| cage.scaled(row, anchor, factors))
+            }
             Step::ScaleReferenceImage { material, anchor, factors } => self.edit_reference(&material, false, |row, _| {
                 *row = row.scaled(anchor, factors)?;
                 Ok(())
@@ -2735,6 +2975,32 @@ impl<'a, H: Host> Batch<'a, H> {
                 *row = resized;
                 Ok(())
             }),
+            Step::GroupReferenceImage { material, component } => self.group_references(vec![material], component),
+            Step::GroupReferenceImages { materials, component } => self.group_references(materials, component),
+            Step::UngroupReferenceImage { id } => self.ungroup_reference(id),
+            Step::ExplodeReferenceImages { materials } => self.reviewed_references(&materials, true),
+            Step::RemoveReferenceImages { materials } => self.reviewed_references(&materials, false),
+            Step::ExplodeReferenceImage { material } => {
+                let image = self.detach_reference(&material, false)?;
+                let paint = if image.opacity < 100 {
+                    self.reference_paint(&material, image.opacity)?
+                } else { material };
+                Ok(self.picture_group(image, &paint)?.outcome())
+            }
+            Step::RemoveReferenceImage { material, unlock } => {
+                self.detach_reference(&material, unlock)?;
+                // Other faces may use this material even after its last placement.
+                let material = self.material(&material)?.ok_or_else(|| {
+                    Failure::new("missing_material", "Keep the reference material.")
+                })?;
+                Ok(Outcome::Material { material })
+            }
+            Step::LockReferenceImages { materials } => {
+                if materials.len() < 2 { return fail("reference_image", "Select two or more pictures."); }
+                self.update_references(self.reference_indices(&materials)?, |row, _| {
+                    Ok(super::textures::Reference { locked: true, ..row.clone() })
+                })
+            }
             Step::SetReferenceLock { material, locked } => self.edit_reference(&material, !locked, |row, _| {
                 row.locked = locked;
                 Ok(())
@@ -2773,7 +3039,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 let library = self.host.textures().ok_or_else(|| {
                     Failure::new("unsupported", "Use a native document for reference images.")
                 })?;
-                self.patch.texture = library.change(name.clone(), Some(image))?;
+                self.patch.texture_changes.extend(library.change(name.clone(), Some(image))?);
                 let material = Material { name, rgb: Some([255; 3]) };
                 self.patch.materials.push(material.clone());
                 let mut placed = rows.to_vec();
@@ -2791,7 +3057,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 let library = self.host.textures().ok_or_else(|| {
                     Failure::new("unsupported", "Use a native document for image textures.")
                 })?;
-                self.patch.texture = library.change(name, image)?;
+                self.patch.texture_changes.extend(library.change(name, image)?);
                 Ok(Outcome::Material { material })
             }
             Step::SetMaterialColor { name, rgb } => self.set_material_color(name, rgb),

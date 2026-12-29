@@ -228,9 +228,11 @@ impl super::Geometry {
         options: super::InferenceOptions,
     ) -> Option<super::ConstructionHit<'_>> {
         use super::{ConstructionHit, ConstructionPoint, EdgePick, Inference, Vec3};
-        let hits = self.edge_hits(cursor, EdgePick::Construction(None, options));
+        let hits = self.edge_hits(cursor, EdgePick::Linked(options));
         let visible = |h: &&super::EdgeHit<'_>| self.visible_at(cursor, h.point, h.pixel);
         let Some(first) = hits.iter().find(visible) else {
+            // A tracing edge wins. A face behind a picture group does not.
+            if self.picture_owner(cursor.ray()).is_some() { return None; }
             return self.surface(cursor.ray());
         };
         // The normal inference order favors endpoints and midpoints.
@@ -1364,6 +1366,7 @@ impl RenderScene {
                     continue;
                 }
                 scene.reference_images.push(super::material::ReferenceImage {
+                    owner: None,
                     source: Some(row.clone()),
                     texture: tile.id.clone(),
                     corners,
@@ -1473,6 +1476,27 @@ impl RenderScene {
             let mesh = &drawing.definitions[index];
             let place = &item.world;
             scene.pick_sources.push(mesh.pick_source(place));
+            if let Some(pictures) = mesh.pictures {
+                for picture in pictures {
+                    if !visible(Some(&picture.layer)) { continue; }
+                    let Some(tile) = drawing.textures.get(&picture.material) else { continue };
+                    let Ok(placed) = picture.placed(place) else { continue };
+                    let corners = placed.corners();
+                    if !corners.iter().all(|p| drawing.cuts.contains(*p)) { continue; }
+                    if direct && selectable {
+                        scene.closed_owners.insert(owner.to_owned());
+                    }
+                    scene.reference_images.push(super::material::ReferenceImage {
+                        owner: selectable.then(|| owner.to_owned()),
+                        source: None,
+                        texture: tile.id.clone(),
+                        corners,
+                        snap: true,
+                        opacity: f32::from(placed.opacity) / 100.,
+                    });
+                }
+                continue;
+            }
             let slot = scene.pick_sources.len();
             let points: Vec<[f32; 3]> = mesh
                 .points()

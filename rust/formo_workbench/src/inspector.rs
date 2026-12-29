@@ -2607,7 +2607,7 @@ impl Workbench {
         };
         let plane = self.annotations.selected_plane_info();
         #[cfg(not(target_arch = "wasm32"))]
-        let has_reference = self.current_reference().is_some();
+        let has_reference = !self.reference_selection().is_empty();
         #[cfg(target_arch = "wasm32")]
         let has_reference = false;
         let prefer_palette = !has_reference && plane.is_none() && !guides
@@ -2625,6 +2625,12 @@ impl Workbench {
         )
         .0
         {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.reference_selection().len() > 1 {
+            field_with_height(ui, self.t("Reference images", "参考图片"),
+                &self.reference_selection().len().to_string(), None, false, 34.);
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]

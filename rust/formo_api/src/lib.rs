@@ -1059,6 +1059,8 @@ pub enum Step {
     },
     /// Translate a single placed reference in request units. Existing paints stay fixed.
     MoveReferenceImage { material: String, delta: [f64; 3] },
+    /// Move distinct loose pictures together in one workbench transaction.
+    MoveReferenceImages { materials: Vec<String>, delta: [f64; 3] },
     /// Rotate the image plane about a world axis through the pivot in request units.
     RotateReferenceImage {
         material: String,
@@ -1066,6 +1068,20 @@ pub enum Step {
         axis: RotationAxis,
         #[schemars(range(min = i32::MIN, max = i32::MAX))]
         degrees: f64,
+    },
+    /// Rotate loose references together around the same world pivot.
+    RotateReferenceImages {
+        materials: Vec<String>,
+        pivot: [f64; 3],
+        axis: RotationAxis,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
+    },
+    /// Scale at least two pictures about a fractional point of their world box.
+    ScaleReferenceImages {
+        materials: Vec<String>,
+        anchor: [f64; 3],
+        factors: [f64; 3],
     },
     /// Scale along the two picture axes about a fractional anchor in the plane.
     ScaleReferenceImage {
@@ -1077,6 +1093,26 @@ pub enum Step {
     ResizeReferenceImage { material: String, width: f64 },
     /// Lock this picture for tracing, independently of its layer.
     SetReferenceLock { material: String, locked: bool },
+    /// Lock several selectable pictures for tracing. Unlock each explicitly by name.
+    LockReferenceImages { materials: Vec<String> },
+    /// Replace one confirmed reference with an independent textured group.
+    ExplodeReferenceImage { material: String },
+    /// Convert every reviewed loose picture into a separate textured group.
+    ExplodeReferenceImages { materials: Vec<String> },
+    /// Remove only the reviewed loose placements. A batch cannot unlock a picture.
+    RemoveReferenceImages { materials: Vec<String> },
+    /// Keep the raster as an image in a new group or named shared definition.
+    GroupReferenceImage { material: String, component: Option<String> },
+    /// Group loose pictures in drawing order, retaining their individual layers.
+    GroupReferenceImages { materials: Vec<String>, component: Option<String> },
+    /// Return one reviewed picture placement to the loose reference stack.
+    UngroupReferenceImage { id: String },
+    /// Drop one confirmed placement only. Unlock must match the reviewed lock state.
+    RemoveReferenceImage {
+        material: String,
+        #[serde(default)]
+        unlock: bool,
+    },
     /// Set the display opacity of one placed reference without modifying its pixels.
     SetReferenceOpacity { material: String, percent: u8 },
     /// Workbench image and tile dimensions, independent of the request unit.
@@ -1683,10 +1719,15 @@ impl Step {
             } | Self::DefineMaterial { .. }
                 | Self::PlaceReferenceImage { .. }
                 | Self::MoveReferenceImage { .. }
+                | Self::MoveReferenceImages { .. }
                 | Self::ResizeReferenceImage { .. }
-                | Self::RotateReferenceImage { .. }
-                | Self::ScaleReferenceImage { .. }
-                | Self::SetReferenceLock { .. }
+                | Self::RotateReferenceImage { .. } | Self::RotateReferenceImages { .. }
+                | Self::ScaleReferenceImage { .. } | Self::ScaleReferenceImages { .. }
+                | Self::SetReferenceLock { .. } | Self::LockReferenceImages { .. }
+                | Self::ExplodeReferenceImage { .. } | Self::ExplodeReferenceImages { .. }
+                | Self::GroupReferenceImage { .. } | Self::GroupReferenceImages { .. }
+                | Self::UngroupReferenceImage { .. }
+                | Self::RemoveReferenceImage { .. } | Self::RemoveReferenceImages { .. }
                 | Self::SetReferenceOpacity { .. }
                 | Self::SetMaterialTexture { .. }
                 | Self::SetMaterialColor { .. }
