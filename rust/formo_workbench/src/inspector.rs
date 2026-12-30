@@ -3050,16 +3050,6 @@ impl Workbench {
     }
 
     fn entity_info(&mut self, ui: &mut Ui) {
-        let ids: Vec<_> = self
-            .selected
-            .iter()
-            .chain(&self.hidden_selection)
-            .cloned()
-            .collect();
-        let objects: Vec<_> = ids
-            .iter()
-            .filter_map(|id| self.objects.iter().find(|object| object.id == *id))
-            .collect();
         let curve = self.has_curve_properties();
         let moving_guides = matches!(self.gesture, super::Gesture::MoveGuide { .. });
         let guides = moving_guides || !self.selected_guides.is_empty();
@@ -3067,13 +3057,13 @@ impl Workbench {
         let dimensions = self.annotations.selected_dimensions.len();
         let multi = self.multi_selection_text();
         let selected = self.inspector_selection();
-        let mixed_aids = [ids.len(), self.selected_guides.len(), dimensions, labels]
+        let mixed_aids = [selected.objects, self.selected_guides.len(), dimensions, labels]
             .into_iter()
             .filter(|&count| count > 0)
             .count()
             > 1;
         let multiple_properties =
-            ids.len() > 1 || dimensions > 0 || labels > 0 || guides || multi.is_some();
+            selected.objects > 1 || dimensions > 0 || labels > 0 || guides || multi.is_some();
         let count = if multi.is_some() || mixed_aids {
             Some(selected.label(self.chinese, false))
         } else if dimensions > 0 || labels > 0 {
@@ -3102,7 +3092,11 @@ impl Workbench {
             && !self.materials.is_empty()
             && !curve
             && self.tool != Tool::Move
-            && (ids.is_empty() || matches!(objects.as_slice(), [object] if object.kind == "group"));
+            && (selected.objects == 0 || {
+                let mut objects = self.selected.iter().chain(&self.hidden_selection)
+                    .filter_map(|id| self.selection_objects(id).next());
+                objects.next().is_some_and(|o| o.kind == "group") && objects.next().is_none()
+            });
         if !section_heading(
             ui,
             Section::Entity { prefer_palette },
@@ -3157,7 +3151,7 @@ impl Workbench {
             field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")},None,false);
             return;
         }
-        let resolved_objects = objects.len();
+        let ids: Vec<_> = self.selected.iter().chain(&self.hidden_selection).cloned().collect();
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && !self.local_selection() && (guides || self.has_selected_annotations())
             && self.enabled(Action::AssignLayer, ui.ctx())
@@ -3277,7 +3271,7 @@ impl Workbench {
         // Picking every edge and face of one object may still expose its
         // single-object properties, regardless of the number in the header.
         if multiple_properties {
-            if resolved_objects == ids.len() {
+            if ids.iter().all(|id| self.selection_objects(id).next().is_some()) {
                 ui.scope(|ui| {
                     settings_style(ui);
                     self.selection_properties(ui, &ids);
@@ -3580,9 +3574,7 @@ impl Workbench {
     }
 
     fn selection_properties(&mut self, ui: &mut Ui, ids: &[String]) {
-        let mut objects = ids
-            .iter()
-            .filter_map(|id| self.objects.iter().find(|object| object.id == *id));
+        let mut objects = ids.iter().filter_map(|id| self.selection_objects(id).next());
         let Some(first) = objects.next() else { return };
         let mut layer = Some(first.layer.clone());
         let mut material = Some(first.material.clone());
@@ -3789,9 +3781,8 @@ impl Workbench {
                 .iter()
                 .chain(&self.hidden_selection)
                 .map(|id| {
-                    self.objects
-                        .iter()
-                        .find(|object| object.id == *id)
+                    self.selection_objects(id)
+                        .next()
                         .and_then(|object| object.material.as_deref())
                 });
             objects
@@ -3937,6 +3928,63 @@ fn outliner_display_name(name: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     std::borrow::Cow::Borrowed(name)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn inspector_multiselect_keeps_row_order_and_tracks_replaced_objects() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, String::new()).unwrap();
+    let row = |id: &str, kind: &str, hidden: bool| {
+        serde_json::from_value::<crate::api::Object>(json!({
+            "id": id, "name": id, "kind": kind, "layer": "Default",
+            "hidden": hidden, "locked": false, "editable": !hidden,
+        })).unwrap()
+    };
+    app.objects = vec![row("a", "group", false), row("b", "group", true)];
+    app.selected = vec!["a".into()];
+    app.hidden_selection = vec!["b".into()];
+    assert!(app.selection_objects("b").next().unwrap().hidden);
+    assert!(app.layer_owner_rows.get().is_none());
+
+    app.native = Some(crate::native::Projects::default());
+    assert!(app.selection_objects("b").next().unwrap().hidden);
+    assert!(app.selection_objects("missing").next().is_none());
+    assert!(app.layer_owner_rows.get().is_some());
+    app.apply_snapshot(crate::api::Snapshot {
+        session: "rows".into(),
+        objects: Some(vec![row("b", "group", false), row("a", "group", false)]),
+        ..Default::default()
+    }, Update::Opened, None);
+    app.selected = vec!["a".into(), "b".into()];
+    app.busy = false;
+    assert!(!app.selection_objects("b").next().unwrap().hidden);
+    assert!(app.can_lock_outliner_rows(&ctx));
+
+    // Placement updates retain the row indices, but replace the row values.
+    app.apply_snapshot(crate::api::Snapshot {
+        session: "rows".into(),
+        placement_only: true,
+        objects: Some(vec![row("b", "group", true)]),
+        ..Default::default()
+    }, Update::Edited { select_result: false, line: false }, None);
+    assert!(app.layer_owner_rows.get().is_some());
+    app.selected = vec!["a".into()];
+    app.hidden_selection = vec!["b".into()];
+    assert!(app.selection_objects("b").next().unwrap().hidden);
+    assert!(!app.selection_objects("a").next().unwrap().hidden);
+
+    // On duplicate IDs the inspector uses the first row, while the lock
+    // control checks whether any matching row is a group.
+    app.apply_snapshot(crate::api::Snapshot {
+        session: "rows".into(),
+        objects: Some(vec![row("a", "face", false), row("a", "group", false)]),
+        ..Default::default()
+    }, Update::Opened, None);
+    app.selected = vec!["a".into(), "a".into()];
+    assert_eq!(app.selection_objects("a").next().unwrap().kind, "face");
+    assert!(app.can_lock_outliner_rows(&ctx));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

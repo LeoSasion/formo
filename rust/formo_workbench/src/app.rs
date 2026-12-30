@@ -3438,11 +3438,31 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn layer_owner(&self, id: &str) -> Option<&api::Object> {
-        let rows = self.layer_owner_rows.get_or_init(|| {
+    fn owner_rows(&self) -> &std::collections::HashMap<String, usize> {
+        self.layer_owner_rows.get_or_init(|| {
             self.objects.iter().enumerate().map(|(i, o)| (o.id.clone(), i)).collect()
-        });
-        self.objects.get(*rows.get(id)?).filter(|o| o.id == id)
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn layer_owner(&self, id: &str) -> Option<&api::Object> {
+        self.objects.get(*self.owner_rows().get(id)?).filter(|o| o.id == id)
+    }
+
+    fn selection_objects<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Object> {
+        let rows = self.objects.as_slice();
+        // Preserve ordered matches for service data and duplicate IDs. A
+        // single pick alone should not allocate an index for the whole scene.
+        #[cfg(not(target_arch = "wasm32"))]
+        let rows = if self.is_native()
+            && self.selected.len() + self.hidden_selection.len() > 1
+            && self.owner_rows().len() == rows.len()
+        {
+            self.layer_owner(id).map_or(&[][..], std::slice::from_ref)
+        } else {
+            rows
+        };
+        rows.iter().filter(move |o| o.id == id)
     }
 
     fn layer_usage_unavailable(&self) -> bool {
