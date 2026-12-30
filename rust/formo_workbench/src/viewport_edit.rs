@@ -102,26 +102,24 @@ impl Geometry {
         area: Rect,
         crossing: bool,
     ) -> Vec<String> {
-        let mut hits = BTreeMap::<&str, (bool, bool)>::new();
+        let mut hits = BTreeMap::<&str, bool>::new();
         let mut visit = |id, points: &[[f32; 3]], segment: bool| {
-            let status = hits.entry(id).or_insert((true, false));
+            // One touch decides a crossing. One outside point rules out containment.
+            let selected = hits.entry(id).or_insert(!crossing);
+            if *selected == crossing {
+                return;
+            }
             let mut projected = points
                 .iter()
                 .map(|p| frame.screen(viewport, Vec3::from_array(*p)));
-            if segment {
+            *selected = if !crossing {
+                projected.all(|p| p.is_some_and(|p| area.contains(p)))
+            } else if segment {
                 let endpoints = [projected.next().flatten(), projected.next().flatten()];
-                status.0 &= endpoints
-                    .iter()
-                    .all(|p| p.is_some_and(|p| area.contains(p)));
-                status.1 |=
-                    matches!(endpoints, [Some(a), Some(b)] if clip_segment(area,a,b).is_some());
+                matches!(endpoints, [Some(a), Some(b)] if clip_segment(area, a, b).is_some())
             } else {
-                for point in projected {
-                    let inside = point.is_some_and(|p| area.contains(p));
-                    status.0 &= inside;
-                    status.1 |= inside;
-                }
-            }
+                projected.any(|p| p.is_some_and(|p| area.contains(p)))
+            };
         };
         for triangle in &self.triangles {
             if let Some(id) = triangle.object.as_deref() {
@@ -165,7 +163,7 @@ impl Geometry {
             }
         }
         hits.into_iter()
-            .filter(|(_, (inside, touches))| if crossing { *touches } else { *inside })
+            .filter(|(_, selected)| *selected)
             .map(|(id, _)| id.to_owned())
             .collect()
     }
