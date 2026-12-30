@@ -2345,7 +2345,7 @@ impl Document {
                 .iter()
                 .map(|(name, &rgb)| Swatch::new(name, rgb))
                 .collect(),
-            dimensions: self.dimensions.iter().cloned().map(Into::into).collect(),
+            dimensions: self.dimensions.iter().map(DimensionLine::from).collect(),
         })
     }
 }

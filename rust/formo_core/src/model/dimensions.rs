@@ -113,14 +113,14 @@ struct Anchor {
     exact: Point,
 }
 
-impl From<Dimension> for super::display::DimensionLine {
-    fn from(row: Dimension) -> Self {
+impl From<&Dimension> for DimensionLine {
+    fn from(row: &Dimension) -> Self {
         Self {
             anchors: [row.a, row.b],
             offset: row.offset,
-            axis: row.axis,
-            layer: row.layer,
-            text: row.text,
+            axis: row.axis.clone(),
+            layer: row.layer.clone(),
+            text: row.text.clone(),
         }
     }
 }

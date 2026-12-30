@@ -19,6 +19,31 @@ fn read(doc: &Document) -> Value {
 }
 
 #[test]
+fn drawing_preserves_attached_dimension_fields_and_bindings() {
+    let mut file: Value = serde_json::from_slice(MEASURED).unwrap();
+    let row = &mut file["scene"]["dimensions"][0];
+    row["axis"] = json!("z");
+    row["text"] = json!("高度 <>");
+    let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let saved = doc.export_fm();
+    doc.bind_drawing(formo_core::model::display::DrawingLimits {
+        placements: 100,
+        triangles: 1000,
+        edges: 1000,
+    })
+    .unwrap();
+    let drawing = doc.window_drawing().unwrap();
+    let line = &drawing.dimensions[0];
+    assert_eq!(line.anchors, [[0., 0., 0.], [0., 0., 2.]]);
+    assert_eq!(line.offset, [0., -0.5, 0.]);
+    assert_eq!(line.axis.as_deref(), Some("z"));
+    assert_eq!(line.layer.as_deref(), Some("二层"));
+    assert_eq!(line.text.as_deref(), Some("高度 <>"));
+    assert_eq!(doc.dimension_bindings(0), Some([true, true]));
+    assert_eq!(doc.export_fm(), saved);
+}
+
+#[test]
 fn mixed_dimensions_ride_only_the_measured_occurrence_and_guard_deletion() {
     let mut doc = Document::from_fm(MEASURED).unwrap();
     let fixed =
