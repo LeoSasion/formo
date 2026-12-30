@@ -28,6 +28,46 @@ Source paths below are relative to `rust/formo_workbench/src`. Input tests injec
 
 [Openings](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021831/log.txt) · [Slats](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021717/log.txt) · [Furniture and resume](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021754/log.txt) · [Roof](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021739/log.txt) · [Cabinet](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/log.txt) · [Plate](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/log.txt)
 
+<a id="interaction-71574b9f"></a>
+## 2026-12-30 · Layer updates, direction locks and single-step commands
+
+The workbench checks visibility by layer name only when recalling a service scene. An addition, removal or reorder alone does not mark a visibility change. The native workbench still uses document history to track unsaved edits. With a direction lock, Line and Move scan the segments once and preserve the priority of endpoints, intersections and projected references. Face hits still work with wire snapping off. The 31 single-step edits in metres share a request constructor. The caller still supplies the session, grants and edit scope.
+
+Headless CPU comparisons used the working tree at the start of this round and the fastest complete sample of 36 per case and build. Applying two selection snapshots to an empty model with 3,072 layers took 0.211 ms, down from 21.500 ms. For 20 direction-locked picks over 16,384 rectangles with default snapping, Line went from 79.379 to 76.076 ms and Move from 80.839 to 76.351 ms. These timings exclude rendering and disk I/O. The layer panel painting and multi-object move experiments each slowed a comparison case, so both kept their original implementations.
+
+Both builds passed the same 52 incremental suites and 76 modeling steps in the same order on Windows DX12 in the background. Geometry, references and dimension bindings matched after reopening 61 pairs of FM files. Of 118 screenshot pairs, 102 were byte-identical, two differed only in object IDs and 14 showed small color differences. These runs used automated input. Manual input and clean-system tests remain separate. The validation machine holds `flow-71574b9f/report.md`.
+
+<a id="transactions-71574b9f"></a>
+## 2026-12-30 · Workbench transactions and replay screenshots
+
+Fifteen native gesture calls share a transaction entry point. Each caller supplies its grants and cancellation state. Cutting or deleting a reviewed selection rechecks the scope and commits under one project lock. Undo and redo share the same scene data swap.
+
+In 14 suites, replay waits for the requested screenshot before moving on or closing the project. Both builds ran the same 34 suites. All 45 FM pairs matched after reopening. In the older run two roof screenshots showed the next tool and three undo screenshots missed the enabled Redo button. All five matched the intended steps in the new run. A separate headless comparison matched 336 pairs across seven panels. Join Segments covered the empty preview and counts only.
+
+The full Windows DX12 background replay passed 346/346 suites. Geometry and dimension bindings matched the previous full run across 453 FM pairs. This was automated input. Manual mouse and keyboard use and a clean installation remain untested here. See `simplify-71574b9f/report.md` on the validation machine.
+
+<a id="perf-71574b9f"></a>
+## 2026-12-30 · Outliner, material palette and repeated primitives
+
+Baseline `71574b9f`. Clipped rows keep keyboard focus, drag targets and accessibility information while the outliner only paints visible content. The palette requests a texture when its tile comes into view. Within one drawing, identical compact rectangles or boxes can reuse local wire geometry and triangle indices. Object identity, materials, dimension bindings, placement and permission checks remain independent.
+
+| One complete sample | Samples per build | Baseline ms | Candidate ms |
+| --- | ---: | ---: | ---: |
+| One frame of the expanded outliner in a named project, all 4,096 groups selected | 36 | 32.60 | 14.67 |
+| Three frames of a palette with 1,024 solid colors, including translucent swatches | 36 | 3.72 | 1.86 |
+| Three FM reads, checks and first drawings of 4,096 independent boxes in four sizes | 72 | 136.96 | 106.43 |
+| Twelve single-object moves with a refresh after each move in the same project | 72 | 40.17 | 23.75 |
+
+Each time is the fastest complete CPU sample from the corresponding isolated release build. Panel tests used a 1440 × 1024 egui viewport and three warm-up frames. The outliner test set a document name and checked the text and positions of seven visible rows. The 0.45 ms result in the next section used an inspector with an empty document name, which skipped the outliner list. The two results are not directly comparable. With only eight materials the best sample was slightly faster but the median was slower, so a consistent gain remains unproven.
+
+Drawing tests read identical FM bytes from memory. A second model used 4,096 distinct sizes. Checks after moves and reopening covered world coordinates, edge order, triangles and file contents. The edge-picking candidate took 0.17% longer in the 16-object control. We kept the original implementation and counted zero savings.
+
+Regression tests covered scrolling to the last row, extending a selection across screens and revealing part of a texture swatch. In background replay, requests for an attachment, extension folder or video export location cancel without opening a separate system dialog when no path is supplied. The ordinary desktop keeps its system file chooser.
+
+The core passed 1,186 tests and the workbench passed 1,858. Both kernels read the same 964 input files, including repeated scenarios across replay runs. Re-exported FM bytes and all checked drawing data matched for each input. Boundary fixtures covered 63, 64 and 65 distinct sizes in four creation orders. The two full replays produced 453 FM files each. All 46 dimensions and 84 bound endpoints matched on reopening.
+
+On Windows DX12 with an NVIDIA RTX PRO 6000 Blackwell, 31 selected suites passed, followed by all 346 named suites and the final modeling sequence. Image review showed that a project could close before its screenshot returned. A replay-only fix waits for the matching readback in the cabinet, perforated plate and four grouping suites. Two serial reruns of those six suites produced 106 images with the expected project title and viewport content. All 31,703 foreground samples across the four runs identified another process, with no unknown samples. These were background runs with injected events. Physical mouse input and a clean Windows installation still need separate checks. The local build and evidence are indexed in `opt-71574b9f/report.md`.
+
 <a id="review-22054cb0"></a>
 ## 2026-12-30 · Multiple selection, box selection and replay
 
