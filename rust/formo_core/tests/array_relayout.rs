@@ -1827,6 +1827,39 @@ fn relayout_restores_absorbed_neighbors_and_reports_only_net_root_changes() {
 }
 
 #[test]
+fn later_copy_reaches_the_far_edge_of_a_newly_joined_owner() {
+    let mut d = Document::default();
+    let r = d.execute(
+        Access::OWNER,
+        request(
+            &d,
+            json!([
+                {"op":"rectangle","size":[1,1]},
+                {"op":"rectangle","size":[1,1],"origin":[2,0,0]}
+            ]),
+        ),
+    );
+    let ids = &r.events[0].changes.created;
+    let before = d.export_fm();
+    // The first copy bridges both originals. Only the expanded owner
+    // reaches the second copy, which never touches the first one.
+    let reply = d.execute_gesture(copies(&d, &ids[0], &[1., 3.]));
+    assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+    let changes = &reply.events[0].changes;
+    assert!(changes.created.is_empty());
+    assert_eq!(changes.updated, ids[..1]);
+    assert_eq!(changes.removed, ids[1..]);
+    let after = d.export_fm();
+    let opened = Document::from_fm(&after).unwrap();
+    let drawn = opened.drawing(&mut Default::default()).unwrap();
+    assert_eq!(drawn.items.len(), 1);
+    assert_eq!(drawn.definitions[0].face_count(), 4);
+    assert_eq!(drawn.items[0].bounds.unwrap()[1], [4., 1., 0.]);
+    history(&mut d, Action::Undo, &before);
+    history(&mut d, Action::Redo, &after);
+}
+
+#[test]
 fn replace_copies_is_one_reversible_event_even_across_welds() {
     let mut d = Document::default();
     let r = d.execute_gesture(request(&d, json!([{"op":"rectangle","size":[1,1]}])));
