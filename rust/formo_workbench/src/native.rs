@@ -1869,152 +1869,32 @@ impl Projects {
                         },
                     });
                 }
-                match extras {
-                    ReviewedExtras::CutCoveredCorners { hits } => {
-                        let mut projects = self.lock()?;
-                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                        if !path.is_empty()
-                            || !project.scope.ids.is_empty()
-                            || reviewed.is_some()
-                            || !matches!(request.steps.as_slice(), [formo_api::Step::EditTopology { .. }])
-                            || !commands::bind_local(project, &mut request)?
-                        {
-                            return Err("编辑范围已改变，请重新核对剪切范围。".into());
-                        }
-                        let reply = project.document.cut_reviewed_local_geometry(
-                            Access { remove: true, ..Access::OWNER },
-                            request,
-                        );
-                        if let Some(error) = reply.error {
-                            return Err(removal_failure(error));
-                        }
-                        if let [event] = reply.events.as_slice() {
-                            project.remember_selection_hits(event, hits, false);
-                        }
-                        project.last_edit = None;
-                        return project.snapshot(Vec::new());
+                if let ReviewedExtras::Remove(rows) = &mut extras {
+                    if !rows.guides.is_empty() {
+                        request.steps.push(formo_api::Step::RemoveGuides {
+                            indices: std::mem::take(&mut rows.guides),
+                        });
                     }
-                    ReviewedExtras::RemoveMemberCorners { complete, hits } => {
-                        let mut projects = self.lock()?;
-                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                        let instances = reviewed.ok_or("请重新核对组内删除范围。")?;
-                        if path.is_empty()
-                            || project.scope.ids != path
-                            || project.scope.family.is_some()
-                            || complete.is_empty()
-                            || !project.bind_scoped(&mut request, true)?
-                        {
-                            return Err("编辑范围已改变，请重新核对组内删除范围。".into());
-                        }
-                        let reply = project.document.remove_reviewed_member_corners(
-                            Access { remove: true, ..Access::OWNER },
-                            request,
-                            scoped_groups.unwrap_or_default(),
-                            &instances,
-                            &complete,
-                        );
-                        if let Some(error) = reply.error {
-                            return Err(removal_failure(error));
-                        }
-                        if let [event] = reply.events.as_slice() {
-                            project.remember_selection_hits(event, hits, false);
-                        }
-                        project.last_edit = None;
-                        return project.snapshot(Vec::new());
+                    if !rows.labels.is_empty() {
+                        request.steps.push(formo_api::Step::EditLeader {
+                            edit: formo_api::LeaderEdit::RemoveMany {
+                                indices: std::mem::take(&mut rows.labels),
+                            },
+                        });
                     }
-                    ReviewedExtras::KeepForCut(retained) => {
-                        let mut projects = self.lock()?;
-                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                        let local = !matches!(request.steps.as_slice(), [formo_api::Step::RemoveObjects { .. }]);
-                        let instances = reviewed.ok_or("请重新核对剪切范围。")?;
-                        if !path.is_empty() || !project.scope.ids.is_empty()
-                            || local && !commands::bind_local(project, &mut request)?
-                        {
-                            return Err("编辑范围已改变，请重新核对剪切范围。".into());
-                        }
-                        let reply = project.document.cut_reviewed_geometry_with_annotations(
-                            Access { remove: true, ..Access::OWNER },
-                            request,
-                            &instances,
-                            retained.guides,
-                            retained.dimensions,
-                            retained.labels,
-                        );
-                        if let Some(error) = reply.error {
-                            return Err(removal_failure(error));
-                        }
-                        project.last_edit = None;
-                        return project.snapshot(Vec::new());
-                    }
-                    ReviewedExtras::Remove(rows) => {
-                        if !rows.guides.is_empty() {
-                            request.steps.push(formo_api::Step::RemoveGuides { indices: rows.guides });
-                        }
-                        if !rows.labels.is_empty() {
-                            request.steps.push(formo_api::Step::EditLeader {
-                                edit: formo_api::LeaderEdit::RemoveMany { indices: rows.labels },
-                            });
-                        }
+                    if scoped_groups.is_none() && reviewed.is_none() {
+                        return self.run_editor_request(session, request, true, &path);
                     }
                 }
-                if let Some(whole) = scoped_groups {
-                    let mut projects = self.lock()?;
-                    let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                    if reviewed.is_none()
-                        || project.scope.ids != path
-                        || project.scope.family.is_some()
-                        || !request.steps.is_empty() && !project.bind_scoped(&mut request, true)?
-                    {
-                        return Err("编辑范围已改变，请重新核对子组。".into());
-                    }
-                    let access = Access {
-                        remove: true,
-                        ..Access::OWNER
-                    };
-                    let instances = reviewed.as_deref().unwrap_or_default();
-                    let reply = if request.steps.is_empty() {
-                        project.document.remove_reviewed_children(
-                            access,
-                            request.base.ok_or("请重新核对文档版本。")?,
-                            &path,
-                            whole,
-                            instances,
-                        )
-                    } else {
-                        project
-                            .document
-                            .remove_reviewed_member_selection(access, request, whole, instances)
-                    };
-                    if let Some(error) = reply.error {
-                        return Err(removal_failure(error));
-                    }
-                    project.last_edit = None;
-                    return project.snapshot(Vec::new());
-                }
-                if let Some(instances) = reviewed {
-                    let mut projects = self.lock()?;
-                    let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                    if !path.is_empty()
-                        || !project.scope.ids.is_empty()
-                        || !commands::bind_local(project, &mut request)?
-                    {
-                        return Err("编辑范围已改变，请重新核对选区。".into());
-                    }
-                    let reply = project.document.remove_reviewed_selection(
-                        Access {
-                            remove: true,
-                            ..Access::OWNER
-                        },
-                        request,
-                        &instances,
-                    );
-                    if let Some(error) = reply.error {
-                        return Err(removal_failure(error));
-                    }
-                    project.last_edit = None;
-                    return project.snapshot(Vec::new());
-                }
-                return self.run_editor_request(session, request, true, &path);
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                return project.erase_reviewed(
+                    request,
+                    &path,
+                    scoped_groups,
+                    reviewed.as_deref(),
+                    extras,
+                );
             }
             Job::ReplaceLetters {
                 session,
@@ -2943,6 +2823,119 @@ impl Projects {
 mod tests;
 
 impl Project {
+    // Rebind the reviewed selection and commit it under the same project lock.
+    fn erase_reviewed(
+        &mut self,
+        mut request: Request,
+        path: &[String],
+        groups: Option<Vec<String>>,
+        reviewed: Option<&[String]>,
+        extras: ReviewedExtras,
+    ) -> Result<Snapshot, String> {
+        let access = Access {
+            remove: true,
+            ..Access::OWNER
+        };
+        let mut original_hits = None;
+        let reply = match extras {
+            ReviewedExtras::CutCoveredCorners { hits } => {
+                if !path.is_empty()
+                    || !self.scope.ids.is_empty()
+                    || reviewed.is_some()
+                    || !matches!(
+                        request.steps.as_slice(),
+                        [formo_api::Step::EditTopology { .. }]
+                    )
+                    || !commands::bind_local(self, &mut request)?
+                {
+                    return Err("编辑范围已改变，请重新核对剪切范围。".into());
+                }
+                original_hits = Some(hits);
+                self.document.cut_reviewed_local_geometry(access, request)
+            }
+            ReviewedExtras::RemoveMemberCorners { complete, hits } => {
+                let instances = reviewed.ok_or("请重新核对组内删除范围。")?;
+                if path.is_empty()
+                    || self.scope.ids != path
+                    || self.scope.family.is_some()
+                    || complete.is_empty()
+                    || !self.bind_scoped(&mut request, true)?
+                {
+                    return Err("编辑范围已改变，请重新核对组内删除范围。".into());
+                }
+                original_hits = Some(hits);
+                self.document.remove_reviewed_member_corners(
+                    access,
+                    request,
+                    groups.unwrap_or_default(),
+                    instances,
+                    &complete,
+                )
+            }
+            ReviewedExtras::KeepForCut(retained) => {
+                let local = !matches!(
+                    request.steps.as_slice(),
+                    [formo_api::Step::RemoveObjects { .. }]
+                );
+                let instances = reviewed.ok_or("请重新核对剪切范围。")?;
+                if !path.is_empty()
+                    || !self.scope.ids.is_empty()
+                    || local && !commands::bind_local(self, &mut request)?
+                {
+                    return Err("编辑范围已改变，请重新核对剪切范围。".into());
+                }
+                self.document.cut_reviewed_geometry_with_annotations(
+                    access,
+                    request,
+                    instances,
+                    retained.guides,
+                    retained.dimensions,
+                    retained.labels,
+                )
+            }
+            ReviewedExtras::Remove(_) => {
+                let instances = reviewed.ok_or("编辑范围已改变，请重新核对子组。")?;
+                if let Some(whole) = groups {
+                    if self.scope.ids != path
+                        || self.scope.family.is_some()
+                        || !request.steps.is_empty() && !self.bind_scoped(&mut request, true)?
+                    {
+                        return Err("编辑范围已改变，请重新核对子组。".into());
+                    }
+                    if request.steps.is_empty() {
+                        self.document.remove_reviewed_children(
+                            access,
+                            request.base.ok_or("请重新核对文档版本。")?,
+                            path,
+                            whole,
+                            instances,
+                        )
+                    } else {
+                        self.document
+                            .remove_reviewed_member_selection(access, request, whole, instances)
+                    }
+                } else {
+                    if !path.is_empty()
+                        || !self.scope.ids.is_empty()
+                        || !commands::bind_local(self, &mut request)?
+                    {
+                        return Err("编辑范围已改变，请重新核对选区。".into());
+                    }
+                    self.document
+                        .remove_reviewed_selection(access, request, instances)
+                }
+            }
+        };
+        if let Some(error) = reply.error {
+            return Err(removal_failure(error));
+        }
+        if let (Some(hits), [event]) = (original_hits, reply.events.as_slice()) {
+            self.remember_selection_hits(event, hits, false);
+        }
+        self.last_edit = None;
+        self.snapshot(Vec::new())
+    }
+
     // Track only original pointer hits. The document decides which rows
     // belong in the restored selection at the current scope and revision.
     fn remember_selection_hits(
