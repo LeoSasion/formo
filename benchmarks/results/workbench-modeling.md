@@ -255,8 +255,8 @@ v2 的 24 次正式变换及相应历史操作均只发受影响实例的绝对�
 
 - [HTTP 四轮逐请求记录与传输试验](workbench-modeling-http.json)、[桌面、Web、静置和 WebGPU 采样](workbench-modeling-ui.json)、[真实客户端编解码及 UI 采样](workbench-modeling-protocol.json)、[离屏 GPU、CPU 缓存与吸附采样](workbench-modeling-gpu.json)。
 - [可执行 HTTP 基准](../workbench/modeling_http.py)、[共享组件放置基准](../workbench/instance_commit.py)、[全量传输试验](../workbench/transfer_probe.py)、[实机、协议和采样说明](../workbench/ui/README.md)。
-- [复现资料归档](workbench-modeling-baselines.zip)可整体带走。本机也可分别打开[改动前工作台和服务端源码](../../build/acceptance/workbench-modeling/baseline-source.zip)、[中间服务端版本、功能验证日志及剖析](../../build/acceptance/workbench-modeling/measurement-support.zip)、[离屏基线探针](../../build/acceptance/workbench-modeling/gpu-baseline-tools.zip)和[同型号适配器原生实机复测包](../../build/acceptance/workbench-modeling/diagnostics.zip)。这些基线配合此次检出的其余文件使用，可解压到独立副本，保留原工作区。
-- 本机核验使用的 [Windows formo_core wheel](../../build/acceptance/workbench-modeling/formo_core-0.1.0-cp310-abi3-win_amd64.whl) 已随本地验收产物保存。在项目根目录运行下列命令。实机对比按采样说明为两版分别指定独立构建目录并按顺序启动。共享实例双端探针、原生／Web 时间戳、回归日志和上述两个对照实验脚本均在复现归档中。针对输入、更改和 Undo/Redo 的回归在 `tests/test_formo_workbench.py` 及 Rust 工作台测试内。
+- [复现资料归档](workbench-modeling-baselines.zip)内含改动前的工作台与服务端源码 `baseline-source.zip`、中间版本与验证日志 `measurement-support.zip`、离屏探针 `gpu-baseline-tools.zip` 和同型号适配器复测包 `diagnostics.zip`。请解压到独立副本，配合对应版本的其余文件使用。
+- 开发机的 `build/acceptance/workbench-modeling/formo_core-0.1.0-cp310-abi3-win_amd64.whl` 仅随本地验收产物保存。其他机器请按[文档服务环境](../../CONTRIBUTING.md#文档服务环境)从对应版本构建扩展。在项目根目录运行下列命令。实机对比按采样说明为两版分别指定独立构建目录并按顺序启动。共享实例双端探针、原生／Web 时间戳、回归日志和上述两个对照实验脚本均在复现归档中。针对输入、更改和 Undo/Redo 的回归在 `tests/test_formo_workbench.py` 及 Rust 工作台测试内。
 
 ```powershell
 .venv/Scripts/python.exe benchmarks/workbench/modeling_http.py --sync 2 --output http-samples.json

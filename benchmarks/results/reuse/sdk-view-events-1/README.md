@@ -24,7 +24,8 @@ Windows x86_64 GNU，Core Ultra 9 285K，rustc 1.100.1。运行 [Rust 宿主](..
 
 ```powershell
 cargo build --locked --release --manifest-path rust/Cargo.toml --target wasm32-unknown-unknown -p formo_model_info
-$env:FORMO_INFO_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm).Path
+$cargoTarget = (cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json).target_directory
+$env:FORMO_INFO_WASM = (Resolve-Path -LiteralPath "$cargoTarget/wasm32-unknown-unknown/release/formo_model_info.wasm").Path
 cargo test --locked --release --manifest-path rust/Cargo.toml -p formo_plugin_host --test views -- --ignored --nocapture --test-threads=1
 ```
 

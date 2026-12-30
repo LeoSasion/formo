@@ -21,7 +21,7 @@ $env:FORMO_PLAYWRIGHT_MODULE = '<path-to-playwright>'
 * `wddm` 对选中 LUID、原生主 PID 或 CDP GPU PID 调用 D3DKMTQueryVideoMemoryInfo。local/nonlocal 分别记录。WebGPU 拦截记录资源类型、标签、已创建数、显式销毁数、WeakRef 可达数及可按描述符计算的有效字节。GPU 内部对齐、池、交换链、驱动缓存和管线机器码由驱动计入；WebGPU 未提供管线显存尺寸，未知格式的纹理尺寸也保留为未知。WeakRef 仍可达的描述符只反映 JS 包装对象生命周期。浏览器的 WASM 线性内存取实际模块导出的 memory.buffer.byteLength，JS 堆字段来自页面 CDP Runtime.getHeapUsage。二者均不可与进程私有提交量直接相加。
 * 对新的样本集合，在命令行把各 `memory.json` 文件传给 `summarize_memory.py --output result.json`。使用完整的原始试次做对比，检查 `unmatched_pages`、WDDM 状态以及实际 CPU/GPU PID。新进程启动和同客户端载模的增量分别列报。
 
-实际桌面 allocator 探针在各阶段开始 650 ms 后等待已提交的设备任务，并通过 `device.generate_allocator_report()` 记录带标签的分配和保留块、CPU Geometry 的行数与数组容量。读取发生在独立工作线程，采样器自动设置 `FORMO_ALLOC_LOG` 至该试次目录。三版插桩源码、WGSL 与构建说明见验收目录内的 [resource-attribution.zip](../../../build/acceptance/workbench-modeling/resource-attribution.zip)。
+实际桌面 allocator 探针在各阶段开始 650 ms 后等待已提交的设备任务，并通过 `device.generate_allocator_report()` 记录带标签的分配和保留块、CPU Geometry 的行数与数组容量。读取发生在独立工作线程，采样器自动设置 `FORMO_ALLOC_LOG` 至该试次目录。三版插桩源码、WGSL 与构建说明见[回归证据与本地验收文件说明](../../results/workbench-regressions.md#gpu-正确性补充)。
 
 需要辨别 Chromium 私有提交来源时，请在新的输出目录单独设置 `FORMO_MEMORY_INFRA=1` 后运行 `memory_attribution.py --client web`。空窗和载模之外，程序在完成提交及交互轨迹后继续静置约 5.2 秒再测一次；`page_uptime_ms` 为实际页面年龄。CDP 的详细内存转储关闭 deterministic 模式，保留各次 dump ID、PID、allocator 节点、ownership graph 和进程总量，输出 `chromium-memory-infra.json.gz`。诊断数据应与未启用 tracing 的主试次分别统计。不同 Chromium 子系统可通过同一底层分配器持有内存，解释 `size` 时避免跨层重复计算。[Chromium MemoryInfra](https://chromium.googlesource.com/chromium/src/+/main/docs/memory-infra/README.md)
 
