@@ -14,9 +14,10 @@ Explain *why* this change is needed, not just *what* changed.
 
 <!-- Describe exactly what you tested and how someone else can reproduce your verification. -->
 
-- [ ] Ran `python -m pytest -m "not slow"` locally and it passes.
+- [ ] Ran the applicable [Rust checks](../docs/locales/en/CONTRIBUTING.md#tests-and-ci) and reported any skipped or failed checks.
+- [ ] Ran `python -m pytest -m "not slow"` locally when the Python host or its dependencies changed.
 - [ ] Added or updated tests for this change.
-- [ ] Tested manually in the application.
+- [ ] Tested the affected workflows in the application. Recorded manual input, desktop replay and headless checks separately.
 
 ## Screenshots
 
@@ -26,5 +27,5 @@ Explain *why* this change is needed, not just *what* changed.
 
 - [ ] Code is in English (comments, variables, commit messages).
 - [ ] My PR description is clear and written in English.
-- [ ] UI strings use `i18n/` — no hardcoded user-facing text.
-- [ ] I have read [CONTRIBUTING.md](CONTRIBUTING.md).
+- [ ] Checked both workbench languages and used `i18n/` for any new Qt UI strings.
+- [ ] Read the [contribution guide](../docs/locales/en/CONTRIBUTING.md).

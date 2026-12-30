@@ -2,7 +2,7 @@
 
 [简体中文](../../../CONTRIBUTING.md) · [Project overview](README.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 
-Start with the smallest example that reproduces the behavior you want to change. For a modeling bug, include the starting geometry, units, selection, expected result and what happens after undo and redo. A short recipe or an anonymized `.fm` helps others repeat the check.
+Start with the smallest example that reproduces the behavior you want to change. For a [modeling bug](../../../.github/ISSUE_TEMPLATE/bug_report.md), include the starting geometry, units, selection, steps, expected and actual results, and what happens after undo and redo. A short recipe or an anonymized `.fm` helps others repeat the check. For a [feature request](../../../.github/ISSUE_TEMPLATE/feature_request.md), describe the task you want to complete. Report security issues privately through the [security policy](../../../.github/SECURITY.md).
 
 ## Choose a starting point
 
@@ -44,20 +44,38 @@ Rust is the plugin language. Start with one of the public SDK examples. The host
 - Implement [`Extension`](../../../rust/formo_plugin_api/src/extension.rs) when the algorithm needs model data. Request a scoped snapshot, calculate in Rust and return a report or an edit batch. See [solids](../../../rust/plugins/solids/src/lib.rs).
 - Implement [`Tool`](../../../rust/formo_plugin_api/src/tool.rs) alongside a command for desktop interaction. Keep pointer state and preview geometry temporary. Submit the same arguments that CLI or MCP can pass directly. See [wall tool](../../../rust/plugins/wall_tool/src/lib.rs).
 
+### Locate the compiled plugins
+
+Run from the repository root. Let Cargo resolve its output directory once. This honors `.cargo/config.toml` and `CARGO_TARGET_DIR`. Keep this terminal open for the examples and tests below.
+
+PowerShell 7
+
+```powershell
+$cargoTarget = (cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json).target_directory
+$wasmDir = Join-Path $cargoTarget 'wasm32-unknown-unknown/release'
+```
+
+POSIX shell with `jq`. Without `jq`, read `target_directory` from the same metadata and append `/wasm32-unknown-unknown/release`.
+
+```sh
+cargoTarget=$(cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | jq -er '.target_directory')
+wasmDir="$cargoTarget/wasm32-unknown-unknown/release"
+```
+
 ### Build and preview a wall
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p formo_wall_tool -p formo_solids -p formo_survey
-cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm --command formo.tools.wall
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin "$wasmDir/formo_wall_tool.wasm" --command formo.tools.wall
 ```
 
-The [input](../../../examples/model/tool-wall.json) requests a preview of a 3,750 mm wall. Expect a successful reply without a saved model. To compare pointer input with these arguments, follow the [desktop tool example](../../formo-plugin-api.md#交互式墙体工具). Paths here assume Cargo's default target directory. Adjust the module paths if you set `CARGO_TARGET_DIR`.
+The [input](../../../examples/model/tool-wall.json) requests a preview of a 3,750 mm wall. Expect a successful reply without a saved model. To compare pointer input with these arguments, follow the [desktop tool example](../../formo-plugin-api.md#交互式墙体工具).
 
 ### Read an existing mesh
 
 ```sh
-cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin rust/target/wasm32-unknown-unknown/release/formo_solids.wasm --command formo.solid.inspect
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin "$wasmDir/formo_solids.wasm" --command formo.solid.inspect
 ```
 
 Inspect `plugin.data` and `plugin.source_revision`. Geometry indices belong to the returned snapshot. Retain the instance path when referring to a nested member. A different revision needs a fresh read.
@@ -105,21 +123,21 @@ cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml -- --test-th
 cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --features standalone -- --test-threads=1
 ```
 
-The full [tool replay suite](../../../rust/formo_plugin_host/tests/tool_replay.rs) exercises the wall tool and the survey grid provider together. Build the WASM modules above, then use the commands for your shell. If you set `CARGO_TARGET_DIR`, adjust both module paths.
+The full [tool replay suite](../../../rust/formo_plugin_host/tests/tool_replay.rs) exercises the wall tool and the survey grid provider together. Build the WASM modules above, then use the commands for your shell. Reuse [the resolved plugin path](#locate-the-compiled-plugins).
 
 **Windows PowerShell**
 
 ```powershell
-$env:FORMO_WALL_TOOL_WASM = (Resolve-Path ./rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm).Path
-$env:FORMO_SURVEY_WASM = (Resolve-Path ./rust/target/wasm32-unknown-unknown/release/formo_survey.wasm).Path
+$env:FORMO_WALL_TOOL_WASM = (Resolve-Path -LiteralPath "$wasmDir/formo_wall_tool.wasm").Path
+$env:FORMO_SURVEY_WASM = (Resolve-Path -LiteralPath "$wasmDir/formo_survey.wasm").Path
 cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
 ```
 
 **POSIX shell**
 
 ```sh
-export FORMO_WALL_TOOL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm"
-export FORMO_SURVEY_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_survey.wasm"
+export FORMO_WALL_TOOL_WASM="$wasmDir/formo_wall_tool.wasm"
+export FORMO_SURVEY_WASM="$wasmDir/formo_survey.wasm"
 cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
 ```
 
@@ -147,6 +165,6 @@ Chinese is the primary language for the project guides. English editions live in
 - For geometry changes, include the cases that can change the result, such as open faces, holes, loose edges, shared instances, materials and a save/reopen cycle. Add a regression test for a bug fix.
 - Use the [current performance rules](../../../AGENTS.md#performance-optimization) and retain the individual measurements. Keep correctness checks independent of optimization decisions.
 - At each major milestone, follow the [stage review rules](../../../AGENTS.md#stage-reviews), trace the production entry points and record reproductions and regression results. Audit the integrated application before retiring the Python runtime.
-- Keep changes focused. Use English for code comments, commit messages and pull requests. Describe the user-visible effect, the examples you ran and any remaining limits. Include screenshots for visual changes when useful.
+- Keep changes focused. Use English for code comments, commit messages and [pull requests](../../../.github/PULL_REQUEST_TEMPLATE.md). Describe the user-visible effect, the examples you ran and any remaining limits. Include screenshots for visual changes when useful.
 
 Contributions use the project's [GPL-3.0-or-later license](../../../LICENSE).

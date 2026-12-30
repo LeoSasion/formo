@@ -238,13 +238,15 @@ MCP 的 `tools/call` 调用模型或插件时另有[参数大小校验](../rust/
 
 ### 按需查询操作与插件参数
 
+最后一条示例还需先[构建插件](formo-plugin-api.md#编译和执行示例)并[设置 `$wasmDir`](../CONTRIBUTING.md#定位插件输出目录)。
+
 `formo schema` 和默认的 `formo mcp` 继续列出完整定义。只需查一项时，启动已经编译的原生 CLI。例如要在现场查询前确认楼栋汇总的参数，可以运行以下命令。
 
 ```sh
 formo schema --compact
 formo schema --op summarize_assembly
 formo schema --op place_assembly
-formo schema --plugin rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm --command formo.inspect.totals
+formo schema --plugin "$wasmDir/formo_inspector.wasm" --command formo.inspect.totals
 ```
 
 `--compact`、`--op` 和 `--command` 在 `schema` 模式下三选一。单项操作返回 `version`、`op`、`inputSchema`。这份模式只描述 `steps` 中的一步，带齐它引用的类型，包括递归子组。命令查询返回该入口公开的完整工具定义。未知、未加载和未授权登记的命令以退出码 2 结束。

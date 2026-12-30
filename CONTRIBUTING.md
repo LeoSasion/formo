@@ -2,7 +2,7 @@
 
 [English](docs/locales/en/CONTRIBUTING.md) · [项目首页](README.md) · [社区行为准则](CODE_OF_CONDUCT.md) · [开发规则](AGENTS.md)
 
-先找一个能重现目标行为的小例子。如果要报告建模问题，请写清起始几何、单位、选中对象、操作步骤、预期结果和实际结果，并说明撤销与重做后的状态。可附最小配方或去掉敏感信息的 `.fm` 文件。
+先找一个能重现目标行为的小例子。提交[建模问题](.github/ISSUE_TEMPLATE/bug_report.md)时，请写清起始几何、单位、选中对象、操作步骤、预期结果和实际结果，并说明撤销与重做后的状态。可附最小配方或去掉敏感信息的 `.fm` 文件。提出[功能建议](.github/ISSUE_TEMPLATE/feature_request.md)时，说明希望完成的操作。安全问题请按[安全政策](.github/SECURITY.md)私下报告。
 
 以下命令均在仓库根目录运行。原生开发需要稳定版 Rust、Cargo、Git 和平台链接器。独立桌面、命令行和插件 SDK 都可以脱离 Python 文档服务构建。
 
@@ -44,20 +44,38 @@ $desktop = ./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standal
 - [`Extension`](rust/formo_plugin_api/src/extension.rs) 请求指定范围的模型快照，运行 Rust 算法，返回报告或一批修改，见[实体检查](rust/plugins/solids/src/lib.rs)。
 - [`Tool`](rust/formo_plugin_api/src/tool.rs) 在桌面收集交互输入，暂存指针状态和预览图形。确认后交给同一个命令执行，CLI 与 MCP 则可直接传参，见[墙体工具](rust/plugins/wall_tool/src/lib.rs)。
 
+### 定位插件输出目录
+
+在仓库根目录运行。让 Cargo 解析一次实际输出目录，自动沿用项目的 `.cargo/config.toml` 或 `CARGO_TARGET_DIR`。后面的示例与测试都使用这个终端。
+
+PowerShell 7
+
+```powershell
+$cargoTarget = (cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json).target_directory
+$wasmDir = Join-Path $cargoTarget 'wasm32-unknown-unknown/release'
+```
+
+POSIX shell 可用 `jq` 提取路径。没有 `jq` 时，读取同一命令输出中的 `target_directory`，在末尾接上 `/wasm32-unknown-unknown/release`。
+
+```sh
+cargoTarget=$(cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | jq -er '.target_directory')
+wasmDir="$cargoTarget/wasm32-unknown-unknown/release"
+```
+
 ### 编译并预览墙体
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p formo_wall_tool -p formo_solids -p formo_survey
-cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm --command formo.tools.wall
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin "$wasmDir/formo_wall_tool.wasm" --command formo.tools.wall
 ```
 
-[示例输入](examples/model/tool-wall.json)请求预览一面长 3,750 mm 的墙。命令成功后应返回结果，不会保存文件。对照鼠标操作见[桌面交互示例](docs/formo-plugin-api.md#交互式墙体工具)。命令使用 Cargo 默认输出目录，设置过 `CARGO_TARGET_DIR` 时请相应调整模块路径。
+[示例输入](examples/model/tool-wall.json)请求预览一面长 3,750 mm 的墙。命令成功后应返回结果，不会保存文件。对照鼠标操作见[桌面交互示例](docs/formo-plugin-api.md#交互式墙体工具)。
 
 ### 读取已有网格
 
 ```sh
-cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin rust/target/wasm32-unknown-unknown/release/formo_solids.wasm --command formo.solid.inspect
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin "$wasmDir/formo_solids.wasm" --command formo.solid.inspect
 ```
 
 查看返回的 `plugin.data` 与 `plugin.source_revision`。网格下标只在当前快照中有效。引用嵌套成员时应保留实例路径，版本变化后需重新读取。
@@ -105,21 +123,21 @@ cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml -- --test-th
 cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --features standalone -- --test-threads=1
 ```
 
-完整的[工具回放](rust/formo_plugin_host/tests/tool_replay.rs)同时测试墙体工具和测量网格提供器。先完成上面的 WASM 构建，再按系统选择一组命令。若自定义了 `CARGO_TARGET_DIR`，请将两个模块路径都改到实际输出目录。
+完整的[工具回放](rust/formo_plugin_host/tests/tool_replay.rs)同时测试墙体工具和测量网格提供器。先完成上面的 WASM 构建，再按系统选择一组命令。沿用[插件输出目录](#定位插件输出目录)中的变量。
 
 **Windows PowerShell**
 
 ```powershell
-$env:FORMO_WALL_TOOL_WASM = (Resolve-Path ./rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm).Path
-$env:FORMO_SURVEY_WASM = (Resolve-Path ./rust/target/wasm32-unknown-unknown/release/formo_survey.wasm).Path
+$env:FORMO_WALL_TOOL_WASM = (Resolve-Path -LiteralPath "$wasmDir/formo_wall_tool.wasm").Path
+$env:FORMO_SURVEY_WASM = (Resolve-Path -LiteralPath "$wasmDir/formo_survey.wasm").Path
 cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
 ```
 
 **POSIX shell**
 
 ```sh
-export FORMO_WALL_TOOL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm"
-export FORMO_SURVEY_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_survey.wasm"
+export FORMO_WALL_TOOL_WASM="$wasmDir/formo_wall_tool.wasm"
+export FORMO_SURVEY_WASM="$wasmDir/formo_survey.wasm"
 cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
 ```
 
@@ -147,6 +165,6 @@ Linux 无显示设备时，安装 Xvfb、xauth 和 Mesa 后，在批量测试命
 - 几何改动要覆盖相关的开放面、孔洞、孤边、共享实例、材质和文件往返。修复问题时补充回归用例。
 - 按[现行性能规则](AGENTS.md#performance-optimization)保留每个样本。正确性验收独立于优化停止条件。
 - 大阶段结束后按[阶段审查规则](AGENTS.md#stage-reviews)追踪真实入口，记录复现与回归结论。退出 Python 运行时前完成集成审计。
-- 保持改动集中，代码注释、提交和合并请求说明使用英文。交代用户可见效果、已运行的检查和已知限制。界面变更可附截图。
+- 保持改动集中，代码注释、提交和[合并请求说明](.github/PULL_REQUEST_TEMPLATE.md)使用英文。交代用户可见效果、已运行的检查和已知限制。界面变更可附截图。
 
 贡献采用项目的 [GPL-3.0-or-later 许可证](LICENSE)。
