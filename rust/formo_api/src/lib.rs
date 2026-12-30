@@ -22,7 +22,7 @@ pub mod viewport;
 pub use events::*;
 mod intersections;
 mod message;
-pub use message::read_message;
+pub use message::{check_argument_size, json_byte_len, read_message};
 mod resources;
 pub use intersections::*;
 mod watermarks;

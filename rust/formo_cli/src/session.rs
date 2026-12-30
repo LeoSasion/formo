@@ -89,46 +89,34 @@ impl Session {
             .failed(error)
     }
 
-    fn plan<'a>(
-        plugins: &'a Registry,
-        entry: Entry,
-        writable: bool,
-        name: &str,
-        input: &[u8],
-        control: &RequestControl,
-    ) -> Result<Plan<'a>, Failure> {
-        if name == "formo_model" {
-            model::decode(input).map(Plan::Model)
-        } else {
-            let args = formo_api::read_message(input)?;
-            plugins.prepare_checked(entry, writable, name, args, &|_| control.check())
-        }
-    }
-
     pub fn call(&mut self, name: &str, input: &[u8]) -> Reply {
         self.invoke(name, input).1
     }
 
     pub fn invoke(&mut self, name: &str, input: &[u8]) -> (Option<Action>, Reply) {
-        self.invoke_controlled(name, input, &RequestControl::default())
+        self.invoke_controlled(
+            name,
+            formo_api::read_message(input),
+            &RequestControl::default(),
+        )
     }
 
     fn invoke_controlled(
         &mut self,
         name: &str,
-        input: &[u8],
+        arguments: Result<Value, Failure>,
         control: &RequestControl,
     ) -> (Option<Action>, Reply) {
         let access = self.access;
         let fresh = self.fresh_run;
-        let plan = match Self::plan(
-            &self.plugins,
-            self.entry,
-            access.write,
-            name,
-            input,
-            control,
-        ) {
+        let plan = match arguments.and_then(|args| {
+            if name == "formo_model" {
+                model::decode_message(args).map(Plan::Model)
+            } else {
+                self.plugins
+                    .prepare_checked(self.entry, access.write, name, args, &|_| control.check())
+            }
+        }) {
             Ok(plan) => plan,
             Err(error) => return (None, self.failure(error)),
         };
@@ -267,8 +255,8 @@ impl Session {
     }
 
     /// The input reader has validated the envelope and consumed notifications.
-    fn rpc(&mut self, message: Value, control: &RequestControl) -> Option<Value> {
-        let id = message.get("id")?.clone();
+    fn rpc(&mut self, mut message: Value, control: &RequestControl) -> Option<Value> {
+        let id = message.get_mut("id")?.take();
         let params = &message["params"];
         let result = match message["method"].as_str()? {
             "initialize" => {
@@ -316,9 +304,11 @@ impl Session {
                     let result = self.save_local(params.get("arguments"));
                     return Some(rpc_response(id, service_result(result)));
                 }
-                let mut result = self
-                    .invoke_controlled(name, params["arguments"].to_string().as_bytes(), control)
-                    .1;
+                // The envelope was parsed once, including duplicate-key checks.
+                // Preserve the separate bound on the arguments sent to the tool.
+                let args = formo_api::check_argument_size(message["params"]["arguments"].take());
+                let name = message["params"]["name"].as_str()?;
+                let mut result = self.invoke_controlled(name, args, control).1;
                 control.check().ok()?;
                 let mut content = vec![Value::Null];
                 for item in &mut result.results {
