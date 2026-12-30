@@ -185,8 +185,9 @@ impl Workbench {
         let tx = self.assistant.events.0.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let selected = pollster::block_on(rfd::AsyncFileDialog::new()
-                .add_filter("PNG / JPEG", &["png", "jpg", "jpeg"]).pick_file());
+            let selected = api::system_file_dialog().and_then(|dialog| {
+                pollster::block_on(dialog.add_filter("PNG / JPEG", &["png", "jpg", "jpeg"]).pick_file())
+            });
             let image = selected.map(|file| {
                 if std::fs::metadata(file.path()).map_err(|e| e.to_string())?.len() > 2 * 1024 * 1024 {
                     return Err("Choose a PNG or JPEG image under 2 MiB.".to_owned());

@@ -346,8 +346,8 @@ mod desktop {
                 .t("Choose the export folder", "选择导出位置")
                 .to_string();
             std::thread::spawn(move || {
-                let folder =
-                    pollster::block_on(rfd::AsyncFileDialog::new().set_title(title).pick_folder());
+                let folder = api::system_file_dialog()
+                    .and_then(|dialog| pollster::block_on(dialog.set_title(title).pick_folder()));
                 send(Ok(VideoStep::Folder(folder.map(|f| f.path().to_owned()))));
             });
         }
