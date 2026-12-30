@@ -459,6 +459,45 @@ fn native_files_reopen_with_stable_objects_and_a_fresh_revision_scope() {
 }
 
 #[test]
+fn native_open_requires_exact_bytes_across_buffer_boundaries() {
+    let mut doc = Document::default();
+    let payload = "x".repeat(48 * 1024);
+    let result = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"set_document_data","plugin":"test.a","value":payload},
+            {"op":"set_document_data","plugin":"test.b","value":payload},
+            {"op":"set_document_data","plugin":"test.c","value":payload},
+            {"op":"set_document_data","plugin":"test.d","value":{"tail":100.0}}
+        ]),
+    );
+    assert!(result.ok, "{:?}", result.error);
+    let saved = String::from_utf8(doc.export_fm()).unwrap();
+    assert!(saved.find(r#""tail":100.0"#).unwrap() > 128 * 1024);
+    let opened = Document::from_fm(saved.as_bytes()).unwrap();
+    assert_eq!(opened.export_fm(), saved.as_bytes());
+
+    // All alternatives are valid JSON with the same data. Only the Qt
+    // dialect allows field reordering or a different number spelling.
+    let canonical: Value = serde_json::from_str(&saved).unwrap();
+    let mut fields = saved[1..].splitn(3, ',');
+    let first = fields.next().unwrap();
+    let second = fields.next().unwrap();
+    let rest = fields.next().unwrap();
+    for changed in [
+        format!("{{{second},{first},{rest}"),
+        saved.replace(r#""tail":100.0"#, r#""tail":1e+02"#),
+        saved.replace(r#""tail":100.0"#, r#""tail":1e2"#),
+        format!("{saved} "),
+    ] {
+        assert_eq!(serde_json::from_str::<Value>(&changed).unwrap(), canonical);
+        let error = Document::from_fm(changed.as_bytes()).err().unwrap();
+        assert_eq!(error.code, "unsupported_document");
+    }
+}
+
+#[test]
 fn native_read_refuses_to_guess_or_drop_file_data() {
     let mut doc = Document::default();
     assert!(run(&mut doc, "apply", recipe()).ok);

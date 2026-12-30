@@ -862,24 +862,8 @@ impl Document {
         }
         // This proof covers the entire input, including the ordered oriented
         // rings, flags, colors, curve IDs and any fields this version ignores.
-        let mut encoded = Vec::with_capacity(bytes.len());
-        doc.write_bounded_snapshot(
-            &mut encoded,
-            Encoding::Open {
-                repeated_history: scene.repeated_history,
-            },
-            &doc.view,
-            super::MAX_NATIVE_FILE_BYTES,
-        )
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::FileTooLarge => output::too_large(),
-            _ => super::fm_input::unsupported(),
-        })?;
-        if encoded != bytes
-            && (doc.workbench.is_none() || !crate::jsondoc::proof::equivalent(bytes, &encoded))
-        {
-            return Err(super::fm_input::unsupported());
-        }
+        let encoded_size =
+            doc.verify_open(bytes, scene.repeated_history, super::MAX_NATIVE_FILE_BYTES)?;
         // Prove every field against the Qt encoding before switching to the
         // native scene table. Its IDs and derived render fields can grow the file.
         let upgrade_pens = doc
@@ -934,11 +918,10 @@ impl Document {
             || upgrade_scenes
             || upgrade_folders
         {
-            drop(encoded);
             doc.write_fm_limited(std::io::sink(), super::MAX_NATIVE_FILE_BYTES)
                 .map_err(|_| output::too_large())?
         } else {
-            encoded.len()
+            encoded_size
         };
         doc.fm_bound = doc.reserve_stamps(size);
         Ok(doc)
