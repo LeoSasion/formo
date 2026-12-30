@@ -69,17 +69,13 @@ impl LayerRows {
     }
 
     pub(super) fn retain(&mut self, layers: &[crate::api::Layer]) {
-        let valid: std::collections::HashSet<_> = layers.iter().map(|l| l.name.as_str()).collect();
-        self.names.retain(|n| valid.contains(n.as_str()));
+        if !self.names.is_empty() || self.anchor.is_some() {
+            let valid: std::collections::HashSet<_> = layers.iter().map(|l| &l.name).collect();
+            self.names.retain(|n| valid.contains(n));
+            self.anchor = self.anchor.take().filter(|n| valid.contains(n));
+        }
         if self.focus.as_ref().is_some_and(|n| !self.names.contains(n)) {
             self.focus = self.names.first().cloned();
-        }
-        if self
-            .anchor
-            .as_ref()
-            .is_some_and(|n| !valid.contains(n.as_str()))
-        {
-            self.anchor = None;
         }
     }
 

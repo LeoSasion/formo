@@ -2060,11 +2060,16 @@ impl Workbench {
             self.reset_materials();
         }
         self.reset_animation_media();
-        let visibility_changed = snapshot.layers.iter().any(|layer| {
-            self.layers
+        // Only a service scene recall needs to detect changes outside native history.
+        let service_scene = matches!(update, Update::SceneShown) && !self.is_native();
+        let visibility_changed = service_scene && {
+            let before: std::collections::HashSet<_> =
+                self.layers.iter().map(|l| (&l.name, l.visible)).collect();
+            snapshot
+                .layers
                 .iter()
-                .any(|old| old.name == layer.name && old.visible != layer.visible)
-        });
+                .any(|l| before.contains(&(&l.name, !l.visible)))
+        };
         // Native rename keeps the layer's slot. Track it through undo and redo
         // without rebinding rows during project switches or layer additions.
         if native_edit && !replaced && self.layers.len() == snapshot.layers.len() {
@@ -2396,7 +2401,7 @@ impl Workbench {
         }
         match update {
             Update::SceneShown => {
-                if !self.is_native()
+                if service_scene
                     && !self.viewport.locked
                     && let Some(pose) = self
                         .views
@@ -2406,7 +2411,7 @@ impl Workbench {
                 {
                     self.viewport.apply_pose(&pose);
                 }
-                if !self.is_native()
+                if service_scene
                     && (visibility_changed
                         || cuts_changed
                         || appearance_changed
