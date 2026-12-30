@@ -279,74 +279,71 @@ impl Session {
             "tools/list" => self.directory(),
             "tools/call" => {
                 control.check().ok()?;
-                let Some(name) = params["name"].as_str() else {
+                let args = message["params"].get_mut("arguments").map(Value::take);
+                let Some(name) = message["params"]["name"].as_str() else {
                     return Some(rpc_error(id, -32602, "Expected tool name."));
                 };
-                if self.compact && name == discovery::DESCRIBE {
-                    return Some(rpc_response(
-                        id,
-                        service_result(self.describe(&params["arguments"])),
-                    ));
-                }
-                if name == "save_document" {
-                    control.begin_commit().ok()?;
-                }
-                if self.local.is_none() {
-                    if let Some(result) = workbench::call(
-                        name,
-                        params.get("arguments"),
-                        self.access.write,
-                        matches!(self.save, Save::Workbench),
-                    ) {
-                        return Some(rpc_response(id, service_result(result)));
-                    }
-                } else if name == "save_document" {
-                    let result = self.save_local(params.get("arguments"));
-                    return Some(rpc_response(id, service_result(result)));
-                }
-                // The envelope was parsed once, including duplicate-key checks.
-                // Preserve the separate bound on the arguments sent to the tool.
-                let args = formo_api::check_argument_size(message["params"]["arguments"].take());
-                let name = message["params"]["name"].as_str()?;
-                let mut result = self.invoke_controlled(name, args, control).1;
-                control.check().ok()?;
-                let mut content = vec![Value::Null];
-                for item in &mut result.results {
-                    if let formo_api::Outcome::Render { png_base64, .. }
-                    | formo_api::Outcome::RenderSelection { png_base64, .. } = item
-                    {
-                        // Keep image bytes in the image block only. Structured
-                        // results still link it to the requested object and size.
-                        content.push(json!({"type":"image","mimeType":"image/png",
-                            "data": std::mem::take(png_base64)}));
-                    }
-                }
-                // MCP needs both text and the typed result. Materialize the
-                // object once, then move it and the image blocks into the reply.
-                let mut answer = json!({"isError":!result.ok});
-                let data = json!(result);
-                content[0] = json!({"type":"text", "text": data.to_string()});
-                answer["structuredContent"] = data;
-                answer["content"] = Value::Array(content);
-                answer
+                self.call_tool(name, args, control)?
             }
             _ => return Some(rpc_error(id, -32601, "Unknown method.")),
         };
         Some(rpc_response(id, result))
     }
-}
 
-fn service_result(response: Result<Value, Failure>) -> Value {
-    let (error, answer) = match response {
-        Ok(data) => (false, data),
-        Err(e) => (true, json!({"error":e})),
-    };
-    let mut result =
-        json!({"content":[{"type":"text", "text":answer.to_string()}], "isError":error});
-    if answer.is_object() {
-        result["structuredContent"] = answer;
+    fn call_tool(
+        &mut self,
+        name: &str,
+        args: Option<Value>,
+        control: &RequestControl,
+    ) -> Option<Value> {
+        if name == "save_document" {
+            control.begin_commit().ok()?;
+        }
+        let service = match name {
+            discovery::DESCRIBE if self.compact => {
+                Some(self.describe(args.as_ref().unwrap_or(&Value::Null)))
+            }
+            "save_document" if self.local.is_some() => Some(self.save_local(args.as_ref())),
+            _ if self.local.is_none() => workbench::call(
+                name,
+                args.as_ref(),
+                self.access.write,
+                matches!(self.save, Save::Workbench),
+            ),
+            _ => None,
+        };
+        let mut content = vec![Value::Null];
+        let (error, data) = match service {
+            Some(Ok(value)) => (false, value),
+            Some(Err(error)) => (true, json!({"error":error})),
+            None => {
+                // The envelope already passed duplicate-key checks. Model and
+                // plugin arguments still have their own byte limit.
+                let args = formo_api::check_argument_size(args.unwrap_or(Value::Null));
+                let mut result = self.invoke_controlled(name, args, control).1;
+                control.check().ok()?;
+                for item in &mut result.results {
+                    if let formo_api::Outcome::Render { png_base64, .. }
+                    | formo_api::Outcome::RenderSelection { png_base64, .. } = item
+                    {
+                        let mut image = json!({"type":"image","mimeType":"image/png"});
+                        image["data"] = Value::String(std::mem::take(png_base64));
+                        content.push(image);
+                    }
+                }
+                (!result.ok, json!(result))
+            }
+        };
+        // Text comes before any images. Only objects can also be returned
+        // as structured content (list_scenes returns an array).
+        content[0] = json!({"type":"text","text":data.to_string()});
+        let mut answer = json!({"isError":error});
+        answer["content"] = Value::Array(content);
+        if data.is_object() {
+            answer["structuredContent"] = data;
+        }
+        Some(answer)
     }
-    result
 }
 
 fn rpc_response(id: Value, result: Value) -> Value {

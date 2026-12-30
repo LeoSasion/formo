@@ -1356,6 +1356,7 @@ def test_bound_rust_mcp_services_scope_and_save_handshake(request_workbench):
         "formo_model", "document_info", "query_model", "list_scenes", "save_document"}
     assert info["structuredContent"] == {**service("document_info"), "allow_modeling": False, "allow_save": False}
     assert query["structuredContent"] == service("query_model")
+    assert not scenes["isError"] and "structuredContent" not in scenes
     assert json.loads(scenes["content"][0]["text"]) == service("list_scenes")
     assert denied["structuredContent"]["error"]["code"] == "permission"
     assert extra["structuredContent"]["error"]["code"] == "invalid_request"
