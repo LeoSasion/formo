@@ -1889,16 +1889,28 @@ pub struct DrawingCache {
 }
 
 impl DrawingCache {
-    fn definition<'a>(&mut self, id: &'a str, mesh: &'a Mesh) -> Result<Definition<'a>> {
-        let wire = mesh.shared_wire();
-        let triangles = match self.entries.get(id) {
-            Some(hit) if hit.source.matches(mesh) => hit.triangles.clone(),
-            _ => {
-                let surface = Surface::build(mesh, &wire)?;
-                let triangles = surface.triangles.clone();
-                self.entries.insert(id.to_owned(), surface);
-                triangles
-            }
+    fn definition<'a>(
+        &mut self,
+        id: &'a str,
+        mesh: &'a Mesh,
+        identical: Option<&Definition<'_>>,
+    ) -> Result<Definition<'a>> {
+        let (wire, triangles) = if let Some(other) = identical {
+            // This ID may previously have had a different, much larger surface.
+            self.entries.remove(id);
+            (other.wire.clone(), other.triangles.clone())
+        } else {
+            let wire = mesh.shared_wire();
+            let triangles = match self.entries.get(id) {
+                Some(hit) if hit.source.matches(mesh) => hit.triangles.clone(),
+                _ => {
+                    let surface = Surface::build(mesh, &wire)?;
+                    let triangles = surface.triangles.clone();
+                    self.entries.insert(id.to_owned(), surface);
+                    triangles
+                }
+            };
+            (wire, triangles)
         };
         let local_height = mesh.is_solid().then_some(wire.bounds[1][2]);
         Ok(Definition {
@@ -1946,9 +1958,10 @@ impl<'a> Tree<'a> {
             && !layer.locked
             && ancestor.is_none_or(|p| p.editable);
         let owner = self.file.owner(node.source_id().unwrap_or(&object.id));
-        let editable = editable && self.owners.get(owner).and_then(|(_, mesh)| mesh.pictures())
+        let definition = self.owners.get(owner).copied();
+        let editable = editable && definition.and_then(|(_, mesh)| mesh.pictures())
             .is_none_or(|images| images.iter().all(|p| self.layers.get(p.layer.as_str()).is_some_and(|l| l.writable())));
-        let (definition, bounds) = if let Some(&(index, mesh)) = self.owners.get(owner) {
+        let (definition, bounds) = if let Some((index, mesh)) = definition {
             let placement = world.placed(mesh.extent())?;
             (Some(index), Some(placement.bounds))
         } else if node.container.is_some() && node.mesh.is_none() {
@@ -2294,13 +2307,29 @@ impl Document {
         view: Option<&'a View>,
     ) -> Result<Drawing<'a>> {
         let file = FileTree::new(&self.objects, &self.index, &self.shared);
-        let mut owners = HashMap::new();
-        let mut definitions = Vec::new();
+        // Reuse the previous definition count as a capacity hint. A cache
+        // may come from another project, so cap it at the current root count.
+        let hint = cache.entries.len().min(self.objects.len());
+        let mut owners = HashMap::with_capacity(hint);
+        let mut definitions = Vec::with_capacity(hint);
+        // Only compact boxes and rectangles are determined by size alone.
+        // Stop indexing after many distinct sizes and use the ordinary
+        // per-definition path for the rest of this drawing.
+        let mut templates = HashMap::new();
         for node in hierarchy::walk(&self.objects) {
             if let Some(mesh) = node.mesh.as_ref().filter(|_| file.defines(node)) {
                 let id = node.object.id.as_str();
                 owners.insert(id, (definitions.len(), mesh));
-                definitions.push(cache.definition(id, mesh)?);
+                let identical = match mesh.primitive_key() {
+                    Some((size, 0)) if templates.len() < 64 => {
+                        // A first occurrence points just past the completed entries.
+                        let first = *templates.entry(size).or_insert(definitions.len());
+                        definitions.get(first)
+                    }
+                    _ => None,
+                };
+                let definition = cache.definition(id, mesh, identical)?;
+                definitions.push(definition);
             }
         }
         cache
