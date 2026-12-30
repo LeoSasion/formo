@@ -452,9 +452,7 @@ impl Registry {
             {
                 return Err(conflict());
             }
-            schema_bytes += serde_json::to_vec(&guest.manifest)
-                .map_err(|_| invalid())?
-                .len();
+            schema_bytes += formo_api::json_byte_len(&guest.manifest).map_err(|_| invalid())?;
             if schema_bytes > MAX_REQUEST_BYTES {
                 return Err(Failure::new(
                     "limit",

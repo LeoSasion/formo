@@ -173,7 +173,7 @@ impl Watch {
                         "more":page.more,"matched":page.matched});
                     if let Some(report) = page.notification {
                         // Bound the console backlog even for custom output.
-                        if report.data.to_string().len() <= 16 * 1024 {
+                        if formo_api::json_byte_len(&report.data).is_ok_and(|n| n <= 16 * 1024) {
                             summary["plugin"] = json!(report);
                         } else {
                             summary["output_omitted"] = json!(true);

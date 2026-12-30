@@ -94,7 +94,8 @@ impl Callback<'_> {
             .ok_or_else(invalid)?;
         let output = match response {
             Response::Notification { output }
-                if output.to_string().len() <= 16 * 1024 && schema.is_valid(&output) =>
+                if formo_api::json_byte_len(&output).is_ok_and(|n| n <= 16 * 1024)
+                    && schema.is_valid(&output) =>
             {
                 output
             }
