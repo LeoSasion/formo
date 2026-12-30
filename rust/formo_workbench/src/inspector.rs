@@ -3893,21 +3893,10 @@ impl Workbench {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    for material in self.materials.clone() {
-                        let active = active_material.as_ref() == Some(&material.name);
-                        let image = material
-                            .texture
-                            .as_deref()
-                            .and_then(|id| self.material_image(ui.ctx(), id));
-                        if swatch(
-                            ui,
-                            &material,
-                            image.as_ref(),
-                            active,
-                            self.session.is_some() && !self.busy,
-                            cell_width,
-                        ) {
-                            chosen = Some(material.name.clone());
+                    for i in 0..self.materials.len() {
+                        let active = active_material.as_ref() == Some(&self.materials[i].name);
+                        if swatch(ui, self, i, active, cell_width) {
+                            chosen = Some(self.materials[i].name.clone());
                         }
                     }
                 });
@@ -4018,6 +4007,111 @@ fn inspector_multiselect_keeps_row_order_and_tracks_replaced_objects() {
     app.selected = vec!["a".into(), "a".into()];
     assert_eq!(app.selection_objects("a").next().unwrap().kind, "face");
     assert!(app.can_lock_outliner_rows(&ctx));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn paint_palette_loads_a_partial_tile_on_scroll_and_keeps_the_last_button_clickable() {
+    use crate::native::{Job, Projects};
+    use egui::scroll_area::State;
+    use formo_api::{Action, Request, Step, TextureImage};
+
+    let projects = Projects::default();
+    let blank = projects.run(Job::New).unwrap();
+    let mut request = Request::new(Action::Apply);
+    request.base = blank.revision;
+    request.steps.push(Step::DefineMaterial {
+        name: "Tile".into(),
+        rgb: [255; 3],
+    });
+    request.steps.push(Step::SetMaterialTexture {
+        name: "Tile".into(),
+        image: Some(TextureImage {
+            pixels: [2, 1],
+            metres: [1., 0.5],
+            rgba: "/wAA/wD/AP8=".into(),
+        }),
+    });
+    let view = projects
+        .run(Job::Command {
+            session: blank.session,
+            request,
+        })
+        .unwrap();
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    app.native = Some(projects);
+    app.session = Some(view.session);
+    app.busy = false;
+    app.materials = (0..11)
+        .map(|i| Material {
+            name: format!("Paint {i}"),
+            color: [32, 40, 48, 255],
+            texture: None,
+        })
+        .collect();
+    app.materials.push(
+        view.materials
+            .into_iter()
+            .find(|m| m.name == "Tile")
+            .unwrap(),
+    );
+
+    let mut draw = |offset: f32, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(320., 400.))),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    assert_eq!(ui.available_width(), 320.);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let id = ui.make_persistent_id(egui::Id::new("material_palette"));
+                    let mut state = State::load(ctx, id).unwrap_or_default();
+                    state.offset.x = offset;
+                    state.store(ctx, id);
+                    app.materials(ui);
+                    assert_eq!(State::load(ctx, id).unwrap().offset.x, offset);
+                });
+        })
+    };
+    let uploads = |frame: &egui::FullOutput| {
+        frame
+            .textures_delta
+            .set
+            .iter()
+            .filter(|(_, delta)| delta.image.size() == [2, 1])
+            .count()
+    };
+    assert_eq!(uploads(&draw(0., vec![])), 0);
+    // Four 80-point buttons fit. Reveal half the last one, then all of it.
+    assert_eq!(uploads(&draw(600., vec![])), 1);
+    let end = draw(640., vec![]);
+    assert_eq!(uploads(&end), 0);
+    let pos = end
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Tile" => {
+                Some(text.pos + text.galley.size() * 0.5 - Vec2::Y * 44.)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    draw(640., vec![egui::Event::PointerMoved(pos), click(true)]);
+    draw(640., vec![click(false)]);
+    assert!(app.tool == Tool::Paint);
+    assert_eq!(app.paint_material.as_deref(), Some("Tile"));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -4359,16 +4453,14 @@ fn material_color(material: &Material) -> Color32 {
 
 fn swatch(
     ui: &mut Ui,
-    material: &Material,
-    image: Option<&egui::TextureHandle>,
+    app: &mut Workbench,
+    index: usize,
     active: bool,
-    enabled: bool,
     width: f32,
 ) -> bool {
-    let font_size = if width < 80.0 { 14.0 } else { 17.0 };
-    let caption =
-        ui.painter()
-            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), chrome::colors(ui).ink);
+    // Keep every button in the scroll layout and keyboard focus order.
+    let enabled = app.session.is_some() && !app.busy;
+    let name = &app.materials[index].name;
     let response = ui.add_enabled(
         enabled,
         egui::Button::new("")
@@ -4376,16 +4468,31 @@ fn swatch(
             .min_size(Vec2::new(width, 94.0)),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, active, &material.name)
+        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, active, name)
     });
+    let response = response.on_hover_text(name);
+    if !ui.is_rect_visible(response.rect) {
+        return response.clicked();
+    }
     let tile = Rect::from_center_size(
         egui::pos2(response.rect.center().x, response.rect.top() + 28.0),
         Vec2::splat(56.0),
     );
+    // The caption alone can be visible at the top of the inspector.
+    let image = if ui.is_rect_visible(tile) {
+        app.materials[index].texture.clone().and_then(|id| app.material_image(ui.ctx(), &id))
+    } else {
+        None
+    };
+    let material = &app.materials[index];
+    let font_size = if width < 80.0 { 14.0 } else { 17.0 };
+    let caption =
+        ui.painter()
+            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), chrome::colors(ui).ink);
     let painter = ui.painter();
     let [r, g, b, a] = material.color;
     if image.is_some() {
-        super::materials::draw_texture_swatch(ui, tile, material.color, image);
+        super::materials::draw_texture_swatch(ui, tile, material.color, image.as_ref());
     } else if a < 255 {
         painter.rect_filled(tile, 0, Color32::WHITE);
         let cell = tile.width() / 7.0;
@@ -4429,7 +4536,7 @@ fn swatch(
     painter
         .with_clip_rect(label_rect)
         .galley(anchor - caption.size() / 2.0, caption, chrome::colors(ui).ink);
-    response.on_hover_text(&material.name).clicked()
+    response.clicked()
 }
 
 #[derive(Clone, Copy, Hash)]
