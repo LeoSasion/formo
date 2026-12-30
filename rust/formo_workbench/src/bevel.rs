@@ -544,127 +544,116 @@ impl Workbench {
                     });
                 });
             });
-        egui::ScrollArea::vertical()
-            .id_salt("bevel_profile_controls")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(super::inspector::panel_margin(ui, 20))
-                    .show(ui, |ui| {
-                        let b = &mut self.bevel;
-                        ui.spacing_mut().item_spacing.y = 9.0;
-                        let targets = b.targets.len();
-                        let selection = if targets == 0 {
-                            t("Select an edge or corner", "选择一条边或一个顶点").to_owned()
-                        } else if chinese {
-                            let entity = if b.vertex_mode() { "项" } else { "条边" };
-                            format!("已选择 {targets} {entity}")
-                        } else {
-                            let entity = match (b.vertex_mode(), targets) {
-                                (true, 1) => "target",
-                                (true, _) => "targets",
-                                (false, 1) => "edge",
-                                (false, _) => "edges",
-                            };
-                            format!("{targets} {entity} selected")
-                        };
-                        ui.label(
-                            RichText::new(self.edit_path.last().map_or_else(
-                                || selection.clone(),
-                                |name| format!("{name} · {selection}"),
-                            ))
-                            .color(chrome::colors(ui).muted),
-                        );
-                        ui.add_space(12.0);
-                        let previous_affect = b.affect;
-                        option_row(ui, t("Affect", "作用于"), &mut b.affect, &AFFECT, chinese);
-                        if !native && b.affect != previous_affect {
-                            b.hover = None;
-                            let mut seen = std::collections::HashSet::new();
-                            for target in &mut b.targets {
-                                target.end = None;
-                            }
-                            b.targets.retain(|target| {
-                                (b.affect == 1 || self.editable_edges.contains(&target.id))
-                                    && seen.insert(target.id.clone())
-                            });
-                            if b.targets.is_empty() {
-                                b.targets = bevel_selection(
-                                    &self.selected,
-                                    &self.editable_edges,
-                                    &self.objects,
-                                    b.vertex_mode(),
-                                );
-                            }
-                        }
-                        if !b.vertex_mode() {
-                            option_row(
-                                ui,
-                                t("Size as", "尺寸方式"),
-                                &mut b.measure,
-                                &MEASURES,
-                                chinese,
-                            );
-                        }
-                        let amount = if b.vertex_mode() {
-                            t("Distance", "距离")
-                        } else {
-                            let (_, en, zh) = MEASURES[b.measure];
-                            t(en, zh)
-                        };
-                        field_row(ui, amount, |ui| {
-                            let response = ui.add(chrome::dialog_input(
-                                egui::TextEdit::singleline(&mut b.amount)
-                                    .frame(false)
-                                    .char_limit(150)
-                                    .id_salt("bevel_amount"),
-                            ));
-                            if response.lost_focus()
-                                && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                            {
-                                apply = true;
-                            }
-                        });
-                        field_row(ui, t("Segments", "分段"), |ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut b.segments)
-                                    .range(1..=64)
-                                    .speed(0.1),
-                            );
-                        });
-                        ui.add_space(7.0);
-                        ui.separator();
-                        ui.add_space(7.0);
-                        ui.label(
-                            RichText::new(t("Section profile", "截面轮廓"))
-                                .font(chrome::medium(16.0)),
-                        );
-                        let profiles = b.profile_options();
-                        let previous_shape = b.shape;
-                        option_row(ui, t("Profile", "轮廓"), &mut b.shape, profiles, chinese);
-                        if b.shape != previous_shape {
-                            b.preview.section.clear();
-                        }
-                        if b.shape == 2 {
-                            field_row(ui, t("Profile value", "轮廓值"), |ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut b.profile)
-                                        .range(0.01..=0.99)
-                                        .fixed_decimals(2)
-                                        .speed(0.01),
-                                );
-                            });
-                        } else if b.shape == 7 {
-                            b.editor(ui, chinese, b.shape != previous_shape);
-                        }
-                        if !b.vertex_mode() {
-                            option_row(ui, t("Corners", "转角"), &mut b.corners, &CORNERS, chinese);
-                        }
-                        if let Some(error) = &b.preview.error {
-                            ui.colored_label(ui.visuals().error_fg_color, error);
-                        }
-                    });
+        super::inspector::settings_body(ui, "bevel_profile_controls", |ui| {
+            let b = &mut self.bevel;
+            ui.spacing_mut().item_spacing.y = 9.0;
+            let targets = b.targets.len();
+            let selection = if targets == 0 {
+                t("Select an edge or corner", "选择一条边或一个顶点").to_owned()
+            } else if chinese {
+                let entity = if b.vertex_mode() { "项" } else { "条边" };
+                format!("已选择 {targets} {entity}")
+            } else {
+                let entity = match (b.vertex_mode(), targets) {
+                    (true, 1) => "target",
+                    (true, _) => "targets",
+                    (false, 1) => "edge",
+                    (false, _) => "edges",
+                };
+                format!("{targets} {entity} selected")
+            };
+            ui.label(
+                RichText::new(
+                    self.edit_path
+                        .last()
+                        .map_or_else(|| selection.clone(), |name| format!("{name} · {selection}")),
+                )
+                .color(chrome::colors(ui).muted),
+            );
+            ui.add_space(12.0);
+            let previous_affect = b.affect;
+            option_row(ui, t("Affect", "作用于"), &mut b.affect, &AFFECT, chinese);
+            if !native && b.affect != previous_affect {
+                b.hover = None;
+                let mut seen = std::collections::HashSet::new();
+                for target in &mut b.targets {
+                    target.end = None;
+                }
+                b.targets.retain(|target| {
+                    (b.affect == 1 || self.editable_edges.contains(&target.id))
+                        && seen.insert(target.id.clone())
+                });
+                if b.targets.is_empty() {
+                    b.targets = bevel_selection(
+                        &self.selected,
+                        &self.editable_edges,
+                        &self.objects,
+                        b.vertex_mode(),
+                    );
+                }
+            }
+            if !b.vertex_mode() {
+                option_row(
+                    ui,
+                    t("Size as", "尺寸方式"),
+                    &mut b.measure,
+                    &MEASURES,
+                    chinese,
+                );
+            }
+            let amount = if b.vertex_mode() {
+                t("Distance", "距离")
+            } else {
+                let (_, en, zh) = MEASURES[b.measure];
+                t(en, zh)
+            };
+            field_row(ui, amount, |ui| {
+                let response = ui.add(chrome::dialog_input(
+                    egui::TextEdit::singleline(&mut b.amount)
+                        .frame(false)
+                        .char_limit(150)
+                        .id_salt("bevel_amount"),
+                ));
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    apply = true;
+                }
             });
+            field_row(ui, t("Segments", "分段"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut b.segments)
+                        .range(1..=64)
+                        .speed(0.1),
+                );
+            });
+            ui.add_space(7.0);
+            ui.separator();
+            ui.add_space(7.0);
+            ui.label(RichText::new(t("Section profile", "截面轮廓")).font(chrome::medium(16.0)));
+            let profiles = b.profile_options();
+            let previous_shape = b.shape;
+            option_row(ui, t("Profile", "轮廓"), &mut b.shape, profiles, chinese);
+            if b.shape != previous_shape {
+                b.preview.section.clear();
+            }
+            if b.shape == 2 {
+                field_row(ui, t("Profile value", "轮廓值"), |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut b.profile)
+                            .range(0.01..=0.99)
+                            .fixed_decimals(2)
+                            .speed(0.01),
+                    );
+                });
+            } else if b.shape == 7 {
+                b.editor(ui, chinese, b.shape != previous_shape);
+            }
+            if !b.vertex_mode() {
+                option_row(ui, t("Corners", "转角"), &mut b.corners, &CORNERS, chinese);
+            }
+            if let Some(error) = &b.preview.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+        });
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && old_affect != self.bevel.affect {
             self.changed_native_bevel_mode();

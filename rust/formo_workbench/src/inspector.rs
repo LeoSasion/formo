@@ -428,6 +428,29 @@ pub(super) fn settings_header(
     ui.separator();
 }
 
+pub(super) fn settings_footer(ui: &mut Ui, id: &'static str, contents: impl FnOnce(&mut Ui)) {
+    egui::TopBottomPanel::bottom(id)
+        .frame(
+            egui::Frame::new()
+                .fill(chrome::colors(ui).panel)
+                .inner_margin(panel_margin(ui, 16)),
+        )
+        .show_inside(ui, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), contents);
+        });
+}
+
+pub(super) fn settings_body(ui: &mut Ui, id: &'static str, contents: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(panel_margin(ui, 20))
+                .show(ui, contents);
+        });
+}
+
 fn settings_style(ui: &mut Ui) {
     for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
         ui.style_mut()

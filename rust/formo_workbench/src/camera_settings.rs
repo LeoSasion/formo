@@ -177,119 +177,112 @@ impl Workbench {
                     });
                 });
             });
-        egui::ScrollArea::vertical()
-            .id_salt("camera_settings")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(super::inspector::panel_margin(ui, 20))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 10.0;
-                        ui.label(
-                            RichText::new(t("Lens and frame", "镜头与画幅"))
-                                .size(22.0)
-                                .strong(),
-                        );
-                        ui.add_space(3.0);
-                        projection(ui, &mut pose, chinese);
-                        let picture_height = self.zoom_picture_height(&pose);
-                        ui.add_enabled_ui(pose.perspective, |ui| {
-                            lens(ui, &mut pose, picture_height, chinese);
-                        });
-                        sensor_field(ui, &mut pose, chinese);
-                        shift(ui, t("Vertical shift", "垂直偏移"), &mut pose.lens.shift_y);
-                        frame_field(ui, &mut pose, chinese);
-                        ui.add_space(5.0);
-                        settings_section(ui, t("Position", "位置"), |ui| {
-                            for (target, label, values) in [
-                                (false, t("Eye", "视点"), pose.eye()),
-                                (true, t("Target", "目标"), pose.target),
-                            ] {
-                                ui.label(RichText::new(label).color(chrome::colors(ui).muted));
-                                for (axis, value) in values.into_iter().enumerate() {
-                                    let field = if target {
-                                        CameraLength::Target(axis)
-                                    } else {
-                                        CameraLength::Eye(axis)
-                                    };
-                                    length_field(
-                                        ui,
-                                        ["X", "Y", "Z"][axis],
-                                        field,
-                                        slot,
-                                        value,
-                                        format,
-                                        chinese,
-                                        &mut request,
-                                    );
-                                }
-                            }
-                        });
-                        settings_section(
-                            ui,
-                            t("Angle, roll and shift", "角度、滚转与偏移"),
-                            |ui| {
-                                ui.add_enabled_ui(pose.perspective, |ui| {
-                                    number(
-                                        ui,
-                                        t("Field of view", "垂直视场角"),
-                                        &mut pose.fov_deg,
-                                        1.0..=120.0,
-                                        "°",
-                                    );
-                                });
-                                ui.add_enabled_ui(!pose.lens.two_point, |ui| {
-                                    number(
-                                        ui,
-                                        t("Roll", "滚转"),
-                                        &mut pose.roll_deg,
-                                        -180.0..=180.0,
-                                        "°",
-                                    );
-                                });
-                                shift(
-                                    ui,
-                                    t("Horizontal shift", "水平偏移"),
-                                    &mut pose.lens.shift_x,
-                                );
-                            },
-                        );
-                        settings_section(ui, t("Clipping", "裁剪"), |ui| {
-                            let (near, far) = self.viewport.clipping_distances();
-                            for (label, field, value, automatic) in [
-                                (
-                                    t("Manual near clipping", "手动近端裁剪"),
-                                    CameraLength::Near,
-                                    &mut pose.lens.clip_near,
-                                    near,
-                                ),
-                                (
-                                    t("Manual far clipping", "手动远端裁剪"),
-                                    CameraLength::Far,
-                                    &mut pose.lens.clip_far,
-                                    far,
-                                ),
-                            ] {
-                                let mut manual = value.is_some();
-                                if ui.checkbox(&mut manual, label).changed() {
-                                    *value = manual.then_some(automatic);
-                                }
-                                ui.add_enabled_ui(manual, |ui| {
-                                    length_field(
-                                        ui,
-                                        t("Distance", "距离"),
-                                        field,
-                                        slot,
-                                        value.unwrap_or(automatic),
-                                        format,
-                                        chinese,
-                                        &mut request,
-                                    );
-                                });
-                            }
-                        });
-                    });
+        super::inspector::settings_body(ui, "camera_settings", |ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.label(
+                RichText::new(t("Lens and frame", "镜头与画幅"))
+                    .size(22.0)
+                    .strong(),
+            );
+            ui.add_space(3.0);
+            projection(ui, &mut pose, chinese);
+            let picture_height = self.zoom_picture_height(&pose);
+            ui.add_enabled_ui(pose.perspective, |ui| {
+                lens(ui, &mut pose, picture_height, chinese);
             });
+            sensor_field(ui, &mut pose, chinese);
+            shift(ui, t("Vertical shift", "垂直偏移"), &mut pose.lens.shift_y);
+            frame_field(ui, &mut pose, chinese);
+            ui.add_space(5.0);
+            settings_section(ui, t("Position", "位置"), |ui| {
+                for (target, label, values) in [
+                    (false, t("Eye", "视点"), pose.eye()),
+                    (true, t("Target", "目标"), pose.target),
+                ] {
+                    ui.label(RichText::new(label).color(chrome::colors(ui).muted));
+                    for (axis, value) in values.into_iter().enumerate() {
+                        let field = if target {
+                            CameraLength::Target(axis)
+                        } else {
+                            CameraLength::Eye(axis)
+                        };
+                        length_field(
+                            ui,
+                            ["X", "Y", "Z"][axis],
+                            field,
+                            slot,
+                            value,
+                            format,
+                            chinese,
+                            &mut request,
+                        );
+                    }
+                }
+            });
+            settings_section(
+                ui,
+                t("Angle, roll and shift", "角度、滚转与偏移"),
+                |ui| {
+                    ui.add_enabled_ui(pose.perspective, |ui| {
+                        number(
+                            ui,
+                            t("Field of view", "垂直视场角"),
+                            &mut pose.fov_deg,
+                            1.0..=120.0,
+                            "°",
+                        );
+                    });
+                    ui.add_enabled_ui(!pose.lens.two_point, |ui| {
+                        number(
+                            ui,
+                            t("Roll", "滚转"),
+                            &mut pose.roll_deg,
+                            -180.0..=180.0,
+                            "°",
+                        );
+                    });
+                    shift(
+                        ui,
+                        t("Horizontal shift", "水平偏移"),
+                        &mut pose.lens.shift_x,
+                    );
+                },
+            );
+            settings_section(ui, t("Clipping", "裁剪"), |ui| {
+                let (near, far) = self.viewport.clipping_distances();
+                for (label, field, value, automatic) in [
+                    (
+                        t("Manual near clipping", "手动近端裁剪"),
+                        CameraLength::Near,
+                        &mut pose.lens.clip_near,
+                        near,
+                    ),
+                    (
+                        t("Manual far clipping", "手动远端裁剪"),
+                        CameraLength::Far,
+                        &mut pose.lens.clip_far,
+                        far,
+                    ),
+                ] {
+                    let mut manual = value.is_some();
+                    if ui.checkbox(&mut manual, label).changed() {
+                        *value = manual.then_some(automatic);
+                    }
+                    ui.add_enabled_ui(manual, |ui| {
+                        length_field(
+                            ui,
+                            t("Distance", "距离"),
+                            field,
+                            slot,
+                            value.unwrap_or(automatic),
+                            format,
+                            chinese,
+                            &mut request,
+                        );
+                    });
+                }
+            });
+        });
         if reset {
             pose.lens = CameraLens {
                 two_point: pose.lens.two_point,

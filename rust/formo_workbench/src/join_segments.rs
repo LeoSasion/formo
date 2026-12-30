@@ -171,105 +171,83 @@ impl Workbench {
         let kept = self.join_segments.marks().len() - removed;
         let mut accept = false;
         let mut cancel = false;
-        egui::TopBottomPanel::bottom("join_segments_footer")
-            .frame(
-                egui::Frame::new()
-                    .fill(chrome::colors(ui).panel)
-                    .inner_margin(super::inspector::panel_margin(ui, 16)),
-            )
-            .show_inside(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    accept = ui
-                        .add_enabled(
-                            removed > 0 && !self.busy,
-                            chrome::dialog_primary(self.t("Join", "合并"))
-                                .min_size(Vec2::new(70.0, 36.0)),
-                        )
-                        .clicked();
-                    cancel = ui
-                        .add(
-                            chrome::dialog_secondary(self.t("Cancel", "取消"))
-                                .min_size(Vec2::new(82.0, 36.0)),
-                        )
-                        .clicked();
-                });
-            });
-        egui::ScrollArea::vertical()
-            .id_salt("join_segments_body")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(super::inspector::panel_margin(ui, 20))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 7.0;
-                        let muted = chrome::colors(ui).muted;
-                        ui.label(
-                            RichText::new(self.t("Join segments", "合并线段"))
-                                .font(chrome::medium(19.0)),
-                        );
-                        let scope = if self.join_segments.ids.is_empty() {
-                            self.t("Active edit context", "当前编辑上下文")
-                        } else {
-                            self.t("Selection preview", "选区预演")
-                        };
-                        ui.colored_label(muted, scope);
-                        if self.join_segments.pending {
-                            ui.colored_label(
-                                muted,
-                                self.t("Checking collinear segments…", "正在检查共线线段…"),
-                            );
-                            return;
-                        }
-                        if let Some(error) = &self.error {
-                            ui.colored_label(ui.visuals().error_fg_color, error);
-                            if self.join_segments.preview.is_none() {
-                                return;
-                            }
-                        }
-                        ui.label(
-                            RichText::new(self.t("Preview", "预演")).font(chrome::medium(16.0)),
-                        );
-                        for (title, total) in [
-                            (self.t("Points to remove", "移除点数"), removed),
-                            (self.t("Points to keep", "保留点数"), kept),
-                        ] {
-                            count_row(ui, None, title, total);
-                        }
-                        ui.separator();
-                        ui.label(
-                            RichText::new(self.t("Reasons to keep", "保留原因"))
-                                .font(chrome::medium(16.0)),
-                        );
-                        for (reason, en, zh) in [
-                            (Reason::Kink, "Corner", "转角"),
-                            (Reason::Branch, "Branch", "分支"),
-                            (
-                                Reason::Flags,
-                                "Soft, hidden or layer differs",
-                                "软化、隐藏或图层不同",
-                            ),
-                            (Reason::Curve, "Part of a curve", "属于曲线"),
-                        ] {
-                            count_row(
-                                ui,
-                                Some(reason.color()),
-                                self.t(en, zh),
-                                self.join_segments.count(reason),
-                            );
-                        }
-                        let hint = if removed != 0 {
-                            self.t(
-                                "Enter joins the previewed segments. Esc cancels.",
-                                "按 Enter 合并预演线段，按 Esc 取消。",
-                            )
-                        } else {
-                            self.t("No collinear segments to join.", "没有可合并的共线线段。")
-                        };
-                        if self.error.is_none() {
-                            ui.colored_label(muted, hint);
-                        }
-                    });
-            });
+        super::inspector::settings_footer(ui, "join_segments_footer", |ui| {
+            accept = ui
+                .add_enabled(
+                    removed > 0 && !self.busy,
+                    chrome::dialog_primary(self.t("Join", "合并")).min_size(Vec2::new(70.0, 36.0)),
+                )
+                .clicked();
+            cancel = ui
+                .add(
+                    chrome::dialog_secondary(self.t("Cancel", "取消"))
+                        .min_size(Vec2::new(82.0, 36.0)),
+                )
+                .clicked();
+        });
+        super::inspector::settings_body(ui, "join_segments_body", |ui| {
+            ui.spacing_mut().item_spacing.y = 7.0;
+            let muted = chrome::colors(ui).muted;
+            ui.label(RichText::new(self.t("Join segments", "合并线段")).font(chrome::medium(19.0)));
+            let scope = if self.join_segments.ids.is_empty() {
+                self.t("Active edit context", "当前编辑上下文")
+            } else {
+                self.t("Selection preview", "选区预演")
+            };
+            ui.colored_label(muted, scope);
+            if self.join_segments.pending {
+                ui.colored_label(
+                    muted,
+                    self.t("Checking collinear segments…", "正在检查共线线段…"),
+                );
+                return;
+            }
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+                if self.join_segments.preview.is_none() {
+                    return;
+                }
+            }
+            ui.label(RichText::new(self.t("Preview", "预演")).font(chrome::medium(16.0)));
+            for (title, total) in [
+                (self.t("Points to remove", "移除点数"), removed),
+                (self.t("Points to keep", "保留点数"), kept),
+            ] {
+                count_row(ui, None, title, total);
+            }
+            ui.separator();
+            ui.label(
+                RichText::new(self.t("Reasons to keep", "保留原因")).font(chrome::medium(16.0)),
+            );
+            for (reason, en, zh) in [
+                (Reason::Kink, "Corner", "转角"),
+                (Reason::Branch, "Branch", "分支"),
+                (
+                    Reason::Flags,
+                    "Soft, hidden or layer differs",
+                    "软化、隐藏或图层不同",
+                ),
+                (Reason::Curve, "Part of a curve", "属于曲线"),
+            ] {
+                count_row(
+                    ui,
+                    Some(reason.color()),
+                    self.t(en, zh),
+                    self.join_segments.count(reason),
+                );
+            }
+            let hint = if removed != 0 {
+                self.t(
+                    "Enter joins the previewed segments. Esc cancels.",
+                    "按 Enter 合并预演线段，按 Esc 取消。",
+                )
+            } else {
+                self.t("No collinear segments to join.", "没有可合并的共线线段。")
+            };
+            if self.error.is_none() {
+                ui.colored_label(muted, hint);
+            }
+        });
         if cancel {
             self.join_segments.close();
         }
