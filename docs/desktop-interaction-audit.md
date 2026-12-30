@@ -2,13 +2,16 @@
 
 [English](locales/en/desktop-interaction-audit.md) · [桌面操作](rust-standalone.md) · [阶段证据](rust-stage-review.md)
 
-基线为 `53a04019` 加本地未提交修改。用户指定的选取方式、M 直接移动、画矩形保持镜头和方块环绕优先。Qt 以 `4e85845f`、`400d6bda^` 和本树历史入口为据。参考 Windows 桌面帮助的[选择](https://help.sketchup.com/en/sketchup/selecting-geometry)、[移动](https://help.sketchup.com/en/sketchup/moving-entities-around)和[导航](https://help.sketchup.com/en/sketchup/viewing-model)。原生交互变更只用于开发版，Alpha 发行范围不变。
+本页按当时的构建记录交互验收。[独立版说明](rust-standalone.md)标明实际发行提交与待验环境。`D:/formo-validation-9e7c13bc/` 下的链接只用于在原验证机定位证据，仓库不含这些日志和截图。
+
+最初的对照基线为 `53a04019` 加当时的本地修改。用户指定的选取方式、M 直接移动、画矩形保持镜头和方块环绕优先。Qt 以 `4e85845f`、`400d6bda^` 和本树历史入口为据。参考 Windows 桌面帮助的[选择](https://help.sketchup.com/en/sketchup/selecting-geometry)、[移动](https://help.sketchup.com/en/sketchup/moving-entities-around)和[导航](https://help.sketchup.com/en/sketchup/viewing-model)。原生交互变更只用于开发版，Alpha 发行范围不变。
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
-## 当前 Goal · 八项建模验收
+<a id="当前-goal--八项建模验收"></a>
+## 八项建模验收
 
-**完整通过 8/8**。按用户最新指令，只以以下八条日常建模流程作为完成条件。已有输入证据可以复用。单独的内核、无窗口输入、菜单或预置模型测试不能证明整条路径。窗口回放通过 Windows 原生工作台注入事件，普通窗口真人鼠标和全新系统验收另记。
+**Windows 桌面回放已通过 8/8**。验收覆盖下列八条日常建模流程。单独的内核、无窗口输入、菜单或预置模型测试不能证明整条路径。窗口回放通过 Windows 原生工作台注入事件，普通窗口真人鼠标和全新系统验收另记。
 
 |序号|建模任务|状态|证据与下一步|
 |---|---|---|---|
@@ -25,7 +28,19 @@
 
 [门窗](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021831/log.txt) · [阵列](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021717/log.txt) · [家具与续作](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021754/log.txt) · [屋顶](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021739/log.txt) · [柜门](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/log.txt) · [带孔板](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/log.txt)
 
-## 2026-12-30 · 未提交改动复核
+<a id="review-22054cb0"></a>
+## 2026-12-30 · 多选、框选与回放维护
+
+本轮在 `22054cb0` 上验证本地修改。原生工作台多选时复用对象索引。向左框选时，对象一旦命中就跳过其余几何。向右框选时，对象只要有一点出框就可排除。回归覆盖隐藏对象、重复 ID、仅更新位置后的属性及两种框选的返回顺序。
+
+全选 4,096 个组并预热三帧后，构建一帧属性面板的耗时从 33.47 ms 降到 0.45 ms。每版取 9 次完整样本中的最短时间。
+
+回放共用一份套件顺序和帧范围。Windows DX12、NVIDIA RTX PRO 6000 Blackwell 上先通过 22 个增量套件，再通过 346 个具名套件和末尾的建模流程。随后只调整回放器的步骤号与预期错误判定，复跑受影响的 9 个套件，全部通过。各轮有重叠，不能相加为覆盖数。
+
+各轮只启动一个后台测试窗口，由回放器注入事件。35,321 次采样中没有发现测试窗口位于前台，其中 7 次系统未返回前台进程。普通鼠标操作和干净系统仍待单独验证。原验证目录下的 `governance-22054cb0/report.md` 记录构建、截图、计时和测试日志。
+
+<a id="2026-12-30--未提交改动复核"></a>
+## 2026-12-30 · 合并前复核
 
 以 `aa8d41f8` 和[审查时的 342 个文件](D:/formo-validation-9e7c13bc/review-20261229-1354/files.csv)为起点。[原报告](D:/formo-validation-9e7c13bc/review-20261229-1354/review.md)列出 28 行问题，另列一项跨副本构建风险。这次修复沿用八项验收范围。下表按用户操作合并相关问题，逐项结果见[本地验证记录](D:/formo-validation-9e7c13bc/fixes-20261230-0349/checks.md)。
 
