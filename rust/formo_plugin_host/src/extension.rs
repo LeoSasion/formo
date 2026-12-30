@@ -226,7 +226,7 @@ fn run_protocol(
                 // Legacy extensions may silently ignore the extra parents and
                 // plan a write from an incorrect object count. Check the whole
                 // read batch before sending any of it back to the guest.
-                if spec.input_schema["x-formo-event-page"].as_u64() != Some(2)
+                if spec.multiple_parent_changes() != Some(true)
                     && reply.results.iter().any(|outcome| {
                         matches!(outcome,
                         formo_api::Outcome::Changes { items, .. }
@@ -562,6 +562,10 @@ mod tests {
         }
         fn check<const MULTI: bool>(multiple: bool) {
             let spec = Reader::<MULTI>::spec();
+            assert_eq!(
+                spec.input_schema.get("x-formo-event-page").cloned(),
+                MULTI.then(|| json!(2))
+            );
             let mut call = invocation();
             call.arguments = json!({"since":"rev0","limit":16});
             let mut resumed = 0;

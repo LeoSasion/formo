@@ -385,8 +385,7 @@ fn register(
                     || (spec.input_schema != EventQuery::schema()
                         && spec.input_schema != EventQuery::schema_with_reparentings())))
             || (spec.execution == ExecutionKind::Extension
-                && spec.input_schema.get("x-formo-event-page")
-                    .is_some_and(|version| version.as_u64() != Some(2)))
+                && spec.multiple_parent_changes().is_none())
             || (spec.execution == ExecutionKind::Tool) != spec.tool.is_some()
             || spec.input_schema["type"] != "object"
             || spec
@@ -1317,25 +1316,41 @@ mod tests {
         m.commands[0].execution = ExecutionKind::Extension;
         assert!(check(&m).is_ok());
         let mut extension = m.clone();
+        extension.commands[0].input_schema["properties"] =
+            json!({"x-formo-event-page":{"type":"string"}});
+        assert!(check(&extension).is_ok());
+        assert_eq!(extension.commands[0].multiple_parent_changes(), Some(false));
         extension.commands[0].input_schema["x-formo-event-page"] = json!(2);
         assert!(check(&extension).is_ok());
-        for value in [json!(1), json!("2"), json!(null), json!(3)] {
-            extension.commands[0].input_schema["x-formo-event-page"] = value;
-            assert!(check(&extension).is_err());
-        }
         m.commands[0].execution = ExecutionKind::Observer;
         assert!(check(&m).is_err()); // cannot substitute a custom read
         m.commands[0].input_schema = EventQuery::schema();
         assert!(check(&m).is_ok());
+        assert_eq!(m.commands[0].multiple_parent_changes(), Some(false));
         let mut multi = m.clone();
         let schema = EventQuery::schema_with_reparentings();
-        assert_ne!(schema, EventQuery::schema());
+        let mut expected = EventQuery::schema();
+        assert!(expected.get("x-formo-event-page").is_none());
+        expected["x-formo-event-page"] = json!(2);
+        assert_eq!(schema, expected);
         multi.commands[0].input_schema = schema.clone();
         assert!(check(&multi).is_ok());
+        assert_eq!(multi.commands[0].multiple_parent_changes(), Some(true));
         assert!(schema::compile(&schema)
             .unwrap()
             .is_valid(&json!({"since":"r0"})));
-        for value in [json!(1), json!("2"), json!(null), json!(3)] {
+        for value in [
+            json!(1),
+            json!("2"),
+            json!(null),
+            json!(3),
+            json!(2.0),
+            json!(false),
+            json!([2]),
+            json!({"version":2}),
+        ] {
+            extension.commands[0].input_schema["x-formo-event-page"] = value.clone();
+            assert!(check(&extension).is_err());
             multi.commands[0].input_schema["x-formo-event-page"] = value;
             assert!(check(&multi).is_err());
         }

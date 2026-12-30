@@ -80,7 +80,7 @@ pub trait Extension {
     fn spec() -> CommandSpec {
         let mut input_schema = schemars::schema_for!(Self::Arguments).to_value();
         if Self::MULTIPLE_PARENT_CHANGES {
-            input_schema["x-formo-event-page"] = Value::from(2);
+            observer::declare_reparentings(&mut input_schema);
         }
         CommandSpec {
             name: Self::NAME.to_owned(),

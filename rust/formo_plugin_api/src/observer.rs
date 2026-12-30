@@ -3,6 +3,25 @@
 //! owns the cursor, and never interprets a notification as a model command.
 use super::*;
 
+const EVENT_PAGE: &str = "x-formo-event-page";
+const MULTIPLE_PARENTS: u64 = 2;
+
+pub(super) fn declare_reparentings(schema: &mut Value) {
+    schema[EVENT_PAGE] = Value::from(MULTIPLE_PARENTS);
+}
+
+impl CommandSpec {
+    /// An absent annotation selects the legacy page. None rejects an unknown version.
+    #[doc(hidden)]
+    pub fn multiple_parent_changes(&self) -> Option<bool> {
+        match self.input_schema.get(EVENT_PAGE) {
+            None => Some(false),
+            Some(version) if version.as_u64() == Some(MULTIPLE_PARENTS) => Some(true),
+            Some(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EventQuery {
@@ -24,7 +43,7 @@ impl EventQuery {
     /// recognize the original observer contract reject this declaration.
     pub fn schema_with_reparentings() -> Value {
         let mut schema = Self::schema();
-        schema["x-formo-event-page"] = Value::from(2);
+        declare_reparentings(&mut schema);
         schema
     }
 
