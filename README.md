@@ -1,6 +1,6 @@
 # FORMO · 方墨
 
-[English](docs/locales/en/README.md) · [开发与贡献](CONTRIBUTING.md) · [示例工程](examples/README.md) · [开发路线图](docs/workbench-rust-migration.md)
+[English](docs/locales/en/README.md) · [文档导航](docs/development.md) · [开发与贡献](CONTRIBUTING.md) · [示例工程](examples/README.md)
 
 方墨是一款面向建筑与工程设计的三维建模软件。你可以从线和面开始，推拉出墙体，在楼层间复用组件，再量测面积与体积。需要重复建模或批量检查时，可以直接运行 Rust 命令行。
 
@@ -41,9 +41,11 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 ### Windows 独立桌面预览版
 
-将 Windows x64 预览包完整解压到新文件夹，双击根目录的 `FORMO.exe` 即可离线新建工程。它直接使用 Rust 内核，无需启动文档服务或安装 Python。旧包里的 `formo.exe` 是命令行程序，Windows 默认不区分文件名大小写，请勿覆盖解压。
+1. 打开 [FORMO 0.1.0 Alpha 预发布页](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.0-alpha)，下载 Windows x64 程序 ZIP 和同名的 `-SHA256SUMS.txt`。程序未签名。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对程序包对应的一行。
+2. 完整解压到新文件夹，双击根目录的 `FORMO.exe`。独立桌面直接使用 Rust 内核，无需 Python 或文档服务。旧包里的 `formo.exe` 是命令行程序，Windows 默认不区分文件名大小写，请勿覆盖解压。
+3. 请用工程副本试做。先看[发行范围和已知限制](docs/standalone-release.txt)，再按[快速入门](docs/standalone-quickstart.txt)操作。
 
-打开随包的 `examples/standalone-building.fm`，在结构树搜索“柱 2”，将它独立并改高至 3600 mm。确认其余两根柱仍为 3200 mm，试用撤销、重做，再另存、关闭、重开并继续编辑。详见[快速入门](docs/standalone-quickstart.txt)和[从空白工程搭建四墙样板](docs/rust-standalone.md#启动并复测)。
+打开随包的 `examples/standalone-building.fm`，在结构树搜索“柱 2”，将它独立并改高至 3600 mm。确认其余两根柱仍为 3200 mm，试用撤销、重做，再另存、关闭、重开并继续编辑。也可以[从空白工程搭建四墙样板](docs/rust-standalone.md#启动并复测)。
 
 从源码启动时，在仓库根目录运行以下命令。[构建与打包](CONTRIBUTING.md#独立桌面构建)需要 Rust 工具链。
 
@@ -57,17 +59,17 @@ cargo run --release --locked --manifest-path rust/formo_workbench/Cargo.toml --f
 
 Web 客户端以及需要处理贴图、附件或已保存场景的桌面工作流仍使用本地文档服务。先按[文档服务环境](CONTRIBUTING.md#文档服务环境)安装依赖并编译扩展。
 
-使用服务模式桌面时，在 Windows PowerShell 中构建不带 `-Standalone` 的程序，然后让服务在这个终端中保持运行。
+在仓库根目录打开两个 PowerShell 终端。先在第一个终端启动服务，并保持运行。
 
 ```powershell
-./scripts/build_formo_workbench.ps1 -Target Desktop -Release
 ./.venv/Scripts/python.exe scripts/formo_workbench.py --port 8765
 ```
 
-另开一个 PowerShell 终端，进入同一仓库根目录。使用 Cargo 默认输出目录时，执行下列命令启动工作台。
+在第二个终端构建服务模式桌面，使用脚本返回的路径启动。这样也适用于自定义的 Cargo 输出目录。
 
 ```powershell
-./rust/formo_workbench/target/release/formo_workbench.exe
+$desktop = ./scripts/build_formo_workbench.ps1 -Target Desktop -Release
+& $desktop.Path
 ```
 
 Web 构建、自定义端口、图形后端诊断和桌面专用功能见[工作台指南](rust/formo_workbench/README.md)。
@@ -102,6 +104,6 @@ Web 构建、自定义端口、图形后端诊断和桌面专用功能见[工作
 
 ## 项目资料
 
-[项目架构](docs/architecture.md) · [开源技术复用目录](docs/rust-open-source-reuse.md) · [迁移进展](docs/workbench-rust-migration-progress.md) · [性能实测](benchmarks/results/reuse/README.md) · [行为准则](CODE_OF_CONDUCT.md)
+[项目架构](docs/architecture.md) · [项目路线图](ROADMAP.md) · [开源技术复用目录](docs/rust-open-source-reuse.md) · [迁移进展](docs/workbench-rust-migration-progress.md) · [性能实测](benchmarks/results/reuse/README.md) · [行为准则](CODE_OF_CONDUCT.md)
 
 方墨是独立项目，采用 [GPL-3.0-or-later](LICENSE) 许可证。依赖与归属见[第三方声明](rust/THIRD_PARTY.txt)。

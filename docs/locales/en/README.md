@@ -1,6 +1,6 @@
 # FORMO · 方墨
 
-[简体中文](../../../README.md) · [Contributing](CONTRIBUTING.md)
+[简体中文](../../../README.md) · [Documentation](development.md) · [Contributing](CONTRIBUTING.md) · [Examples](examples/README.md)
 
 FORMO is a 3D modeler for architecture and engineering. Sketch edges and faces, push a profile into a solid, reuse components across floors and measure the result. You can also build and inspect models from the command line.
 
@@ -39,6 +39,10 @@ The CLI accepts a [documented subset of FM files](../../formo-api.md#用原生-r
 
 ### Standalone Windows desktop preview
 
+1. Download the Windows x64 application ZIP and its `-SHA256SUMS.txt` file from the [FORMO 0.1.0 Alpha prerelease](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.0-alpha). This build is unsigned.
+2. Run `Get-FileHash -Algorithm SHA256` in PowerShell with the ZIP path and compare the digest with the line for that file.
+3. Use copies of your projects. Review the [release scope and limits](../../standalone-release.txt) before editing.
+
 Extract the entire Windows x64 preview ZIP to a new folder and start `FORMO.exe` to create a project offline. The desktop uses the Rust kernel directly and requires no Python installation or document service. Older packages used `formo.exe` for the CLI. Windows normally treats both names as the same file, so keep the packages separate.
 
 Open the bundled `examples/standalone-building.fm`. Find “柱 2” in the hierarchy, make it unique and change its height to 3600 mm. Check that both other posts stay at 3200 mm. Undo, redo, save a copy, close it, reopen it and continue editing. See the [quick start](../../standalone-quickstart.txt) and [four-wall walkthrough](rust-standalone.md#run-the-standalone-desktop).
@@ -53,17 +57,17 @@ The preview accepts attachment-free FM files up to 64 MiB that it can round-trip
 
 ### Service mode and Web
 
-The browser client and desktop workflows involving textures, attachments or saved scenes still use the local document service. Prepare the [service environment](CONTRIBUTING.md#document-service) first. For the Windows desktop in service mode, build without `-Standalone` in PowerShell and keep the service running in that terminal.
+The browser client and desktop workflows involving textures, attachments or saved scenes still use the local document service. Prepare the [service environment](CONTRIBUTING.md#document-service) first. Open two PowerShell terminals at the repository root. Start the service in the first and leave it running.
 
 ```powershell
-./scripts/build_formo_workbench.ps1 -Target Desktop -Release
 ./.venv/Scripts/python.exe scripts/formo_workbench.py --port 8765
 ```
 
-In a second PowerShell terminal at the repository root, start the client from the default Cargo output directory.
+Build the service-mode desktop in the second terminal. The script returns the executable path even when Cargo uses a custom target directory.
 
 ```powershell
-./rust/formo_workbench/target/release/formo_workbench.exe
+$desktop = ./scripts/build_formo_workbench.ps1 -Target Desktop -Release
+& $desktop.Path
 ```
 
 See the [workbench guide](../../../rust/formo_workbench/README.md) for Web builds, a custom server address, graphics diagnostics and private desktop features.
@@ -96,6 +100,6 @@ The original Qt desktop remains available during migration. This list describes 
 
 ## Project
 
-[Roadmap](../../../ROADMAP.md) · [Architecture](../../architecture.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Third-party notices](../../../rust/THIRD_PARTY.txt)
+[Architecture](architecture.md) · [Roadmap](../../../ROADMAP.md) · [Open-source reuse](../../rust-open-source-reuse.md) · [Migration progress](../../workbench-rust-migration-progress.md) · [Benchmarks](../../../benchmarks/results/reuse/README.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 
-FORMO is independent of other modeling software vendors. The project is licensed under [GPL-3.0-or-later](../../../LICENSE).
+FORMO is independent of other modeling software vendors. The project is licensed under [GPL-3.0-or-later](../../../LICENSE). See the [third-party notices](../../../rust/THIRD_PARTY.txt) for dependencies and credits.
