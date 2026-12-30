@@ -1,4 +1,4 @@
-FORMO 0.1.0 Alpha · Windows x64
+FORMO 0.1.1 Alpha · Windows x64
 
 独立 Rust 桌面版
 ================
@@ -13,6 +13,12 @@ tools\formo-cli.exe 是命令行和 MCP 入口。可选的 Rust 插件须显式�
 connected-room.fm 展示同一圈墙上的窗与相邻贴地门。按 START.txt 从空白工程练习。
 可在选定的相邻台阶顶面上用 P 推拉至另一个顶面的高度，或输入带符号的距离改变高低。
 悬停预览，Esc 取消。用 Ctrl+Z 和 Ctrl+Y 对照操作前后，Ctrl+S 保存。
+
+0.1.1 更新
+-----------
+* 大纲和材质色板按可见范围绘制。相同尺寸的矩形和长方体可以复用局部绘图数据。
+* 图层较多时，选择更新跳过无关的显隐比对。画线与移动锁轴时减少重复拾取。
+* 删除和剪切在执行前复核已确认的选区。文件兼容范围和编辑限制沿用 0.1.0。
 
 使用边界
 --------
@@ -56,6 +62,15 @@ dimensions. In connected-room.fm a window and a floor-level door share a perimet
 Use START.txt to build from scratch. On supported adjoining raised faces, press P, pick
 a top face and point to a neighboring top to match its level. A signed distance can move
 it beyond that height. Esc cancels. Ctrl+Z and Ctrl+Y undo and redo. Ctrl+S saves.
+
+Changes in 0.1.1
+----------------
+* The outliner and material palette skip offscreen painting. Matching rectangles and boxes can
+  share local drawing data.
+* Selection updates skip unnecessary layer comparisons. Line and Move avoid repeated edge scans
+  when a direction is locked.
+* Cut and Delete recheck the confirmed selection before editing. File support and editing limits
+  remain the same as in 0.1.0.
 
 Limits
 ------

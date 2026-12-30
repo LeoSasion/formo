@@ -2,7 +2,7 @@
 
 [简体中文](../../rust-standalone.md) · [Development](development.md) · [Architecture](architecture.md) · [Roadmap](../../../ROADMAP.md) · [Migration plan](../../workbench-rust-migration.md) · [SDK acceptance](../../formo-sdk-acceptance.md) · [Commands](../../formo-api.md)
 
-[**0.1.0 Alpha prerelease**](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.0-alpha) was built from `0e04f327`. Download the Windows x64 application ZIP and checksums and follow the [quick start](../../standalone-quickstart.txt). The executable is unsigned. Offline acceptance on a clean Windows installation remains open. The candidate and development records below apply to their own revisions. Evidence under `D:/formo-validation-9e7c13bc/` is local to the original test machine.
+The [**0.1.1 Alpha prerelease**](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.1-alpha) keeps the file support of [0.1.0 Alpha](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.0-alpha) (`0e04f327`) and improves the outliner, material palette, layer updates and direction-locked picking. Download the Windows x64 application ZIP and checksums and follow the [quick start](../../standalone-quickstart.txt). The executable is unsigned. Offline acceptance on a clean Windows installation remains open. The candidate and development records below apply to their own revisions. Evidence under `D:/formo-validation-9e7c13bc/` is local to the original test machine.
 
 The first standalone build must let a user construct a small building from a blank document in the existing Rust workbench, save an FM project, close it, reopen it and continue editing. Run the actual desktop without a Python interpreter, Python document server or PyO3 extension. Record the graphics backend and adapter used by the application. Report tests that use development scripts separately.
 
@@ -37,7 +37,8 @@ Run the [packaging script](../../../scripts/package_formo_standalone.ps1) from a
 ```powershell
 $revision = git rev-parse HEAD
 ./scripts/package_formo_standalone.ps1 -WithPlugins -Candidate
-$base = "dist/FORMO-Rust-0.1.0-Alpha-Windows-x64-$($revision.Substring(0,8))"
+$version = (Get-Content rust/standalone-version.txt -Raw).Trim().Replace(' ', '-')
+$base = "dist/FORMO-Rust-$version-Windows-x64-$($revision.Substring(0,8))"
 $archive = "$base.zip"
 $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 ./scripts/test_formo_standalone.ps1 -Archive $archive -Revision $revision -Sha256 $digest -WithPlugins

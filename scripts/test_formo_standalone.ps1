@@ -75,10 +75,12 @@ foreach ($entry in 'sofa.png', 'banco.png', 'fuente.png', 'arbol.png', 'abedul.p
     'https://artlibre.org/licence/lal/en/') {
     if (!$credits.Contains($entry)) { throw "Missing component notice entry: $entry" }
 }
+$version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../rust/standalone-version.txt') -Raw).Trim()
+if ($version -cnotmatch '^\d+\.\d+\.\d+ Alpha$') { throw 'Invalid standalone version.' }
 $build = @(Get-Content -LiteralPath (Join-Path $bundle 'info/BUILD.txt'))
 if ($build.Count -ne 7 -or $build[0] -ne $Revision -or $build[1] -notmatch '^rustc ' -or
     $build[2] -ne 'x86_64-pc-windows-gnu' -or $build[3] -ne $profile -or
-    $build[4] -cne 'FORMO 0.1.0 Alpha' -or $build[5] -notmatch '^Tree [0-9a-f]{40}$' -or
+    $build[4] -cne "FORMO $version" -or $build[5] -notmatch '^Tree [0-9a-f]{40}$' -or
     $build[6] -cne "Source https://github.com/LeoSasion/formo/tree/$Revision") { throw 'Wrong release identity.' }
 foreach ($guide in 'START.txt', 'info/RELEASE.txt') {
     $content = Get-Content -Raw -LiteralPath (Join-Path $bundle $guide) -Encoding utf8

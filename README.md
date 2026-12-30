@@ -41,7 +41,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 ### Windows 独立桌面预览版
 
-1. 打开 [FORMO 0.1.0 Alpha 预发布页](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.0-alpha)，下载 Windows x64 程序 ZIP 和同名的 `-SHA256SUMS.txt`。程序未签名。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对程序包对应的一行。
+1. 打开 [FORMO 0.1.1 Alpha 预发布页](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.1-alpha)，下载 Windows x64 程序 ZIP 和同名的 `-SHA256SUMS.txt`。程序未签名。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对程序包对应的一行。
 2. 完整解压到新文件夹，双击根目录的 `FORMO.exe`。独立桌面直接使用 Rust 内核，无需 Python 或文档服务。旧包里的 `formo.exe` 是命令行程序，Windows 默认不区分文件名大小写，请勿覆盖解压。
 3. 请用工程副本试做。先看[发行范围和已知限制](docs/standalone-release.txt)，再按[快速入门](docs/standalone-quickstart.txt)操作。
 
