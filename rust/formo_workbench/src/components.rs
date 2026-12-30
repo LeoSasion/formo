@@ -1602,15 +1602,14 @@ impl Workbench {
             );
             return;
         }
-        let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(preview.revision);
         let NativeSource::Instance(id) = preview.source else { return };
-        request.steps.push(formo_api::Step::Instance {
+        let step = formo_api::Step::Instance {
             target: formo_api::Target::Id { id },
             alias: None,
             name: None,
             origin,
-        });
+        };
+        let request = crate::native::single_step(preview.revision, step);
         self.submit_native(
             ctx,
             request,

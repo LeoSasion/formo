@@ -457,15 +457,14 @@ impl Workbench {
                 update,
             );
         } else {
-            let mut request = formo_api::Request::new(formo_api::Action::Apply);
-            request.base = Some(base);
-            request.steps.push(formo_api::Step::SolidText {
+            let step = formo_api::Step::SolidText {
                 settings: data.settings,
                 glyphs: data.glyphs,
                 origin,
                 normal,
                 replace: None,
-            });
+            };
+            let request = crate::native::single_step(base, step);
             self.submit_native(ctx, request, update);
         }
     }
