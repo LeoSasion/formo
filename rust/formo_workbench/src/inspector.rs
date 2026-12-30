@@ -872,9 +872,11 @@ impl Workbench {
                     ui.id().with((icon, rect.left() as i32)),
                     Sense::click(),
                 );
-                chrome::paint_control(ui, &response, rect, false);
-                if let Some(image) = self.icons.image(icon, 18.0) {
-                    image.paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
+                if ui.is_rect_visible(rect) {
+                    chrome::paint_control(ui, &response, rect, false);
+                    if let Some(image) = self.icons.image(icon, 18.0) {
+                        image.paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
+                    }
                 }
                 response
             })
@@ -2108,7 +2110,29 @@ impl Workbench {
                 });
                 let can_lock_selected = native_locks && !self.selected.is_empty()
                     && self.can_lock_outliner_rows(ui.ctx());
-                for (id, name, depth, hidden, locked, editable, group, in_context, paint) in rows {
+                // Project large selections once on passive frames. Use live
+                // membership on clicks, keys and touches (a long press can
+                // trigger a context menu even on a frame with no new event).
+                let members = if self.selected.len() + self.hidden_selection.len() > 16
+                    && !rows.is_empty()
+                    && ui.input(|i| {
+                        !i.any_touches() && i.events.iter().all(|event| matches!(event,
+                            egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) | egui::Event::MouseWheel { .. }
+                        ))
+                    })
+                {
+                    use std::collections::HashSet;
+                    let active: HashSet<_> = self.selected.iter().collect();
+                    let hidden: HashSet<_> = self.hidden_selection.iter().collect();
+                    rows.iter()
+                        .map(|(id, ..)| (active.contains(id), hidden.contains(id)))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                for (index, (id, name, depth, hidden, locked, editable, group, in_context, paint))
+                    in rows.into_iter().enumerate()
+                {
                     matched = true;
                     if let Some(head) = headings.remove(&id) {
                         let layer = heading_layers.get(head.name.as_str()).copied();
@@ -2118,10 +2142,10 @@ impl Workbench {
                         if head.folded { continue; }
                     }
                     ui.push_id(&id, |ui| {
-                        let member = self.selected.contains(&id);
-                        let selected = member
-                            || self.hidden_selection.contains(&id)
-                            || self.focused_object.as_ref() == Some(&id);
+                        let (member, hidden_member) = members.get(index).copied().unwrap_or_else(|| {
+                            (self.selected.contains(&id), self.hidden_selection.contains(&id))
+                        });
+                        let selected = member || hidden_member || self.focused_object.as_ref() == Some(&id);
                         let draggable = group && allow_drag && !locked && !self.busy && (!self.is_native() || !hidden);
                         let (_, line) =
                             ui.allocate_space(egui::vec2(ui.available_width(), row_height));
@@ -2135,8 +2159,10 @@ impl Workbench {
                             arrow.widget_info(|| egui::WidgetInfo::selected(
                                 egui::WidgetType::CollapsingHeader, matches.is_none(), open, &name,
                             ));
-                            chrome::paint_control(ui, &arrow, area, false);
-                            chevron(ui.painter(), area.center(), open);
+                            if ui.is_rect_visible(area) {
+                                chrome::paint_control(ui, &arrow, area, false);
+                                chevron(ui.painter(), area.center(), open);
+                            }
                             #[cfg(any(test, feature = "qa-benchmark"))]
                             ui.ctx().data_mut(|d| d.insert_temp(
                                 egui::Id::new(format!("qa-tree-branch-{id}")), area.center(),
@@ -2209,23 +2235,30 @@ impl Workbench {
                             }
                             self.group_drop(ui, &row, rect, Some(&id), &name);
                         }
-                        let center = row.rect.left_center() + egui::vec2(21.0, 0.0);
-                        if let Some(icon) = self.icons.image("tree_cube", 18.0) {
-                            icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(18.0)));
-                        }
-                        let display_name = outliner_display_name(&name);
-                        row_label(
-                            ui,
-                            row.rect,
-                            &display_name,
-                            38.0,
-                            FontId::proportional(text_size),
-                            if editable || (group && !hidden && !locked) {
-                                chrome::colors(ui).ink
-                            } else {
-                                chrome::colors(ui).muted
-                            },
-                        );
+                        // Keep clipped rows focusable and reachable by keyboard and
+                        // accessibility tools, including a pending scroll-to-row.
+                        let row = if ui.is_rect_visible(row.rect) {
+                            let center = row.rect.left_center() + egui::vec2(21.0, 0.0);
+                            if let Some(icon) = self.icons.image("tree_cube", 18.0) {
+                                icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(18.0)));
+                            }
+                            let display_name = outliner_display_name(&name);
+                            row_label(
+                                ui,
+                                row.rect,
+                                &display_name,
+                                38.0,
+                                FontId::proportional(text_size),
+                                if editable || (group && !hidden && !locked) {
+                                    chrome::colors(ui).ink
+                                } else {
+                                    chrome::colors(ui).muted
+                                },
+                            );
+                            row.on_hover_text(display_name.as_ref())
+                        } else {
+                            row
+                        };
                         let controls = rect.with_max_x(rect.right() - 7.0);
                         #[cfg(any(test, feature = "qa-benchmark"))]
                         if ui.is_rect_visible(row_control(controls, 0)) {
@@ -2409,7 +2442,7 @@ impl Workbench {
                                 }
                             }
                         }
-                        chrome::context_menu(&row.on_hover_text(display_name.as_ref())).show(|ui| {
+                        chrome::context_menu(&row).show(|ui| {
                             #[cfg(not(target_arch = "wasm32"))]
                             if self.is_native() && self.edit_instances.is_none()
                                 && self.outliner_groups.iter().any(|g| g.id == id && g.definition.is_some())
@@ -4203,7 +4236,9 @@ fn row_response(
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
     });
-    chrome::paint_control(ui, &response, rect, selected);
+    if ui.is_rect_visible(rect) {
+        chrome::paint_control(ui, &response, rect, selected);
+    }
     if response.gained_focus() && !ui.clip_rect().contains_rect(rect) {
         response.scroll_to_me(None);
     }
