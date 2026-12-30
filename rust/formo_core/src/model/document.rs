@@ -36,7 +36,7 @@ mod removal;
 pub use removal::GroupRemovalReview;
 mod slots;
 mod visibility;
-use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
+use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result, WORKBENCH_SOURCE};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use output::Encoding;
 pub(super) use regroup::Regroup;
@@ -409,6 +409,27 @@ impl Document {
         super::execute_controlled(self, access, request, control, source)
     }
 
+    // Each native gesture keeps its own grants and cancellation control.
+    fn dispatch_workbench(
+        &mut self,
+        access: super::Access,
+        request: formo_api::Request,
+        control: &super::RequestControl,
+        mode: super::GestureMode<'_>,
+        after_gesture: impl FnOnce(&mut Self, &mut Patch, &mut Vec<formo_api::Outcome>) -> Result<bool>,
+    ) -> Result<formo_api::Reply> {
+        super::dispatch_with(
+            self,
+            access,
+            request,
+            formo_api::EventOrigin::Model,
+            control,
+            &WORKBENCH_SOURCE,
+            mode,
+            after_gesture,
+        )
+    }
+
     fn publish_resources(&mut self, patch: &mut Patch, forward: bool) {
         if let Some(folders) = &mut patch.layer_folders {
             std::mem::swap(&mut self.layer_folders, folders);
@@ -456,6 +477,41 @@ impl Document {
                 .take()
                 .unwrap_or_else(|| crate::paint::normalized(change.after));
             change.exchange = Some(std::mem::replace(&mut self.materials[name], next));
+        }
+    }
+
+    // These exchanges run in the same order on apply, rollback and history replay.
+    fn swap_scene_data(&mut self, patch: &mut Patch) {
+        if let Some(change) = &mut patch.leader {
+            change.toggle(&mut self.labels);
+        }
+        for c in &mut patch.texture_changes {
+            self.textures.swap(c);
+        }
+        if let Some(rows) = &mut patch.reference_images {
+            std::mem::swap(&mut self.reference_images, rows);
+        }
+        if let Some(rows) = &mut patch.site {
+            std::mem::swap(&mut self.site, rows);
+        }
+        if let Some(property) = &mut patch.member_property {
+            property.swap(self);
+        }
+        patch.scene_visibility.toggle(&mut self.objects);
+        if let Some(book) = &mut patch.scenes {
+            std::mem::swap(&mut self.scenes, book);
+        }
+        if let Some(lines) = &mut patch.lines {
+            std::mem::swap(&mut self.lines, lines);
+        }
+        if let Some(patterns) = &mut patch.patterns {
+            std::mem::swap(&mut self.patterns, patterns);
+        }
+        if let Some(bricks) = &mut patch.bricks {
+            std::mem::swap(&mut self.bricks, bricks);
+        }
+        if let Some(rows) = &mut patch.sections {
+            std::mem::swap(&mut self.sections, rows);
         }
     }
 
@@ -568,37 +624,7 @@ impl Document {
                     .any(|row| row.path_ids().next().is_some());
             }
         }
-        if let Some(change) = &mut patch.leader {
-            change.toggle(&mut self.labels);
-        }
-        for c in &mut patch.texture_changes {
-            self.textures.swap(c);
-        }
-        if let Some(rows) = &mut patch.reference_images {
-            std::mem::swap(&mut self.reference_images, rows);
-        }
-        if let Some(rows) = &mut patch.site {
-            std::mem::swap(&mut self.site, rows);
-        }
-        if let Some(property) = &mut patch.member_property {
-            property.swap(self);
-        }
-        patch.scene_visibility.toggle(&mut self.objects);
-        if let Some(book) = &mut patch.scenes {
-            std::mem::swap(&mut self.scenes, book);
-        }
-        if let Some(lines) = &mut patch.lines {
-            std::mem::swap(&mut self.lines, lines);
-        }
-        if let Some(patterns) = &mut patch.patterns {
-            std::mem::swap(&mut self.patterns, patterns);
-        }
-        if let Some(bricks) = &mut patch.bricks {
-            std::mem::swap(&mut self.bricks, bricks);
-        }
-        if let Some(rows) = &mut patch.sections {
-            std::mem::swap(&mut self.sections, rows);
-        }
+        self.swap_scene_data(patch);
         if let Some(change) = &patch.north_deg {
             self.ctx.north_deg = Some(change.after);
         }
@@ -726,37 +752,7 @@ impl Document {
             edit.toggle(&mut self.dimensions);
             self.ctx.has_dimensions = patch.has_anchors;
         }
-        if let Some(change) = &mut patch.leader {
-            change.toggle(&mut self.labels);
-        }
-        for c in &mut patch.texture_changes {
-            self.textures.swap(c);
-        }
-        if let Some(rows) = &mut patch.reference_images {
-            std::mem::swap(&mut self.reference_images, rows);
-        }
-        if let Some(rows) = &mut patch.site {
-            std::mem::swap(&mut self.site, rows);
-        }
-        if let Some(property) = &mut patch.member_property {
-            property.swap(self);
-        }
-        patch.scene_visibility.toggle(&mut self.objects);
-        if let Some(book) = &mut patch.scenes {
-            std::mem::swap(&mut self.scenes, book);
-        }
-        if let Some(lines) = &mut patch.lines {
-            std::mem::swap(&mut self.lines, lines);
-        }
-        if let Some(patterns) = &mut patch.patterns {
-            std::mem::swap(&mut self.patterns, patterns);
-        }
-        if let Some(bricks) = &mut patch.bricks {
-            std::mem::swap(&mut self.bricks, bricks);
-        }
-        if let Some(rows) = &mut patch.sections {
-            std::mem::swap(&mut self.sections, rows);
-        }
+        self.swap_scene_data(patch);
         if let Some(change) = &patch.north_deg {
             self.ctx.north_deg = Some(change.before);
         }
@@ -862,24 +858,8 @@ impl Document {
         }
         // This proof covers the entire input, including the ordered oriented
         // rings, flags, colors, curve IDs and any fields this version ignores.
-        let mut encoded = Vec::with_capacity(bytes.len());
-        doc.write_bounded_snapshot(
-            &mut encoded,
-            Encoding::Open {
-                repeated_history: scene.repeated_history,
-            },
-            &doc.view,
-            super::MAX_NATIVE_FILE_BYTES,
-        )
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::FileTooLarge => output::too_large(),
-            _ => super::fm_input::unsupported(),
-        })?;
-        if encoded != bytes
-            && (doc.workbench.is_none() || !crate::jsondoc::proof::equivalent(bytes, &encoded))
-        {
-            return Err(super::fm_input::unsupported());
-        }
+        let encoded_size =
+            doc.verify_open(bytes, scene.repeated_history, super::MAX_NATIVE_FILE_BYTES)?;
         // Prove every field against the Qt encoding before switching to the
         // native scene table. Its IDs and derived render fields can grow the file.
         let upgrade_pens = doc
@@ -934,11 +914,10 @@ impl Document {
             || upgrade_scenes
             || upgrade_folders
         {
-            drop(encoded);
             doc.write_fm_limited(std::io::sink(), super::MAX_NATIVE_FILE_BYTES)
                 .map_err(|_| output::too_large())?
         } else {
-            encoded.len()
+            encoded_size
         };
         doc.fm_bound = doc.reserve_stamps(size);
         Ok(doc)

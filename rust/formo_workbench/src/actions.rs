@@ -1567,11 +1567,7 @@ impl Workbench {
         {
             return false;
         }
-        let group = |id: &String| {
-            self.objects
-                .iter()
-                .any(|obj| &obj.id == id && obj.kind == "group")
-        };
+        let group = |id: &String| self.selection_objects(id).any(|obj| obj.kind == "group");
         let groups = || !self.selected.is_empty() && self.selected.iter().all(group);
         match action {
             ToggleSectionBox => self.can_toggle_section_box(),

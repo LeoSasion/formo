@@ -43,10 +43,7 @@ impl Replay {
                 .ok_or("missing camera")
         };
         let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
-        let capture = |label: &str| {
-            let path = self.path.with_file_name(format!("align-face-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "align-face");
         let picked = || -> Result<Value, String> {
             let parts = self
                 .app

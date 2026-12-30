@@ -34,9 +34,10 @@ Windows x64，Core Ultra 9 285K，Rust 1.100.1 GNU release，Python 3.14.3，编
 ```powershell
 cargo build --locked --release --manifest-path rust/Cargo.toml -p formo
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml -p formo_wall -p formo_solids
-$env:FORMO_CLI = (Resolve-Path rust/target/release/formo.exe).Path
-$env:FORMO_WALL_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_wall.wasm).Path
-$env:FORMO_SOLIDS_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_solids.wasm).Path
+$cargoTarget = (cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json).target_directory
+$env:FORMO_CLI = (Resolve-Path -LiteralPath "$cargoTarget/release/formo.exe").Path
+$env:FORMO_WALL_WASM = (Resolve-Path -LiteralPath "$cargoTarget/wasm32-unknown-unknown/release/formo_wall.wasm").Path
+$env:FORMO_SOLIDS_WASM = (Resolve-Path -LiteralPath "$cargoTarget/wasm32-unknown-unknown/release/formo_solids.wasm").Path
 $env:FORMO_AUDIT_RUNS = "9"
 $env:RAYON_NUM_THREADS = "1"
 $env:OMP_NUM_THREADS = "1"

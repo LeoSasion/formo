@@ -210,7 +210,11 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | 绑定现有文档 | 服务模式显式启用本机桥，按工作台提供的会话配置运行 `formo mcp --workbench`。仅连接已启用的本机回环地址。建模与保存分开授权，保存排队或执行期间禁止桥写入。凭据只在受信宿主内传递。禁止写到配方、日志和版本库 |
 | Rust 插件 | 由宿主显式[注册多个 WASM 插件](formo-plugin-api.md#多插件会话)，按入口、命令声明和宿主授权共同限制。返回有类型的步骤，全部交给同一个事务执行器 |
 
+### 请求大小与解析
+
 `stdio` 和 `mcp` 的一行请求最多 1 MiB，不计末尾一个 LF 或一对 CRLF。超限会整行拒绝，不解析截断的前缀，下一行仍可继续。见[行边界测试](../rust/formo_cli/tests/model_session.rs)。
+
+MCP 的 `tools/call` 调用模型或插件时另有[参数大小校验](../rust/formo_cli/src/session/input.rs)。整行超限或 JSON 含重复键，协议层返回 `-32700`。整行有效时，参数转成紧凑 JSON 后仍须不超过 1 MiB。短指数写法可能在序列化时展开。参数超限时工具返回 `limit`，文档与撤销历史保持不变。CLI 直接读取配方时只检查原始字节数。
 
 ### 按明确选区移除构件
 
@@ -234,13 +238,15 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 
 ### 按需查询操作与插件参数
 
+最后一条示例还需先[构建插件](formo-plugin-api.md#编译和执行示例)并[设置 `$wasmDir`](../CONTRIBUTING.md#定位插件输出目录)。
+
 `formo schema` 和默认的 `formo mcp` 继续列出完整定义。只需查一项时，启动已经编译的原生 CLI。例如要在现场查询前确认楼栋汇总的参数，可以运行以下命令。
 
 ```sh
 formo schema --compact
 formo schema --op summarize_assembly
 formo schema --op place_assembly
-formo schema --plugin rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm --command formo.inspect.totals
+formo schema --plugin "$wasmDir/formo_inspector.wasm" --command formo.inspect.totals
 ```
 
 `--compact`、`--op` 和 `--command` 在 `schema` 模式下三选一。单项操作返回 `version`、`op`、`inputSchema`。这份模式只描述 `steps` 中的一步，带齐它引用的类型，包括递归子组。命令查询返回该入口公开的完整工具定义。未知、未加载和未授权登记的命令以退出码 2 结束。

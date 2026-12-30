@@ -28,10 +28,6 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(label)))
                 .ok_or_else(|| format!("missing {label} at {n}"))
         };
-        let capture = |label: &str| {
-            let path = self.path.with_file_name(format!("{name}-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
 
         let panels = |dy: f32| -> Result<(), String> {
             let session = self.app.session.clone().ok_or("missing session")?;
@@ -162,12 +158,12 @@ impl Replay {
             16 => Some("wrappers"),
             17 => Some("released"),
             18 => Some("undo"),
+            24 => Some("reopened"),
             37 => Some("moved"),
+            44 => Some("linked"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || capture(label))
-        {
+        if !self.capture_step(ctx, name, shot) {
             return Ok(false);
         }
         eprintln!(
@@ -255,7 +251,6 @@ impl Replay {
                     flat(0., false)? == recall("flat")?,
                     "reopen the linked instance",
                 )?;
-                capture("reopened");
             }
             25 => key(raw, Key::Space, plain),
             26 => key(raw, Key::Escape, plain),
@@ -310,7 +305,6 @@ impl Replay {
                     flat(0.125, false)? == recall("moved")?,
                     "reopen the moved instance with stationary peer",
                 )?;
-                capture("linked");
             }
             _ => unreachable!(),
         }

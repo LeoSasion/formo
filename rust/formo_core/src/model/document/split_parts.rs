@@ -7,9 +7,7 @@ use crate::model::{
     hierarchy::{self, Container},
     topology, Access, GestureMode, RequestControl,
 };
-use formo_api::{
-    Action, EventEntry, EventOrigin, EventSource, MemberChange, Outcome, Reply, Request,
-};
+use formo_api::{Action, MemberChange, Outcome, Reply, Request};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,16 +40,10 @@ impl Document {
         let mut request = Request::new(Action::Apply);
         request.base = Some(base.to_owned());
         let control = RequestControl::default();
-        crate::model::dispatch_with(
-            self,
+        self.dispatch_workbench(
             access,
             request,
-            EventOrigin::Model,
             &control,
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
             GestureMode::SplitParts,
             |doc, patch, results| {
                 let root = doc.plan_pieces(id, chinese, patch, &control)?;

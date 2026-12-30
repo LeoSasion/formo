@@ -768,11 +768,14 @@ impl Geometry {
             return make(p, Some(Inference::Close));
         }
         let mut candidates = Vec::new();
-        let mut reference = |p: Vec3, endpoint: bool| {
+        let reference = |candidates: &mut Vec<_>, p: Vec3, endpoint: bool| {
             let projection = foot(p);
             let on_axis = projection.distance_squared(p) < 1e-8;
+            if on_axis && !endpoint {
+                return;
+            }
             let d = distance(p);
-            if on_axis && endpoint && d <= ENDPOINT_PICK_RADIUS {
+            if on_axis && d <= ENDPOINT_PICK_RADIUS {
                 candidates.push((0u8, d, p, p, Inference::Endpoint));
             } else if !on_axis {
                 let d = d.min(distance(projection));
@@ -782,29 +785,33 @@ impl Geometry {
             }
         };
         if options.origin {
-            reference(self.drawing_origin(), false);
+            reference(&mut candidates, self.drawing_origin(), false);
         }
-        for edge in self
-            .line_segments
-            .iter()
-            .filter(|e| !e.decorative && !e.soft)
-        {
-            let snaps = self.edge_snap_points(edge, options.endpoint, options.midpoint);
-            for (point, kind) in snaps.into_iter().flatten() {
-                reference(point, matches!(kind, Inference::Endpoint));
-            }
-        }
-        for edge in self
-            .line_segments
-            .iter()
-            .filter(|e| options.intersection && !e.decorative && !e.soft)
-        {
-            let [a, b] = edge.points.map(Vec3::from_array);
-            if let Some(t) = crossing(origin, dir, a, b).filter(|t| (0.0..=1.0).contains(t)) {
-                let p = a.lerp(b, t);
-                let d = distance(p);
-                if d <= ENDPOINT_PICK_RADIUS {
-                    candidates.push((1, d, p, p, Inference::Intersection));
+        let references = options.endpoint || options.midpoint;
+        // Crossings have their own rank. Collecting them in the same pass
+        // preserves wire order within each rank for the stable sort below.
+        if references || options.intersection {
+            for edge in self
+                .line_segments
+                .iter()
+                .filter(|e| !e.decorative && !e.soft)
+            {
+                if references {
+                    let snaps = self.edge_snap_points(edge, options.endpoint, options.midpoint);
+                    for (point, kind) in snaps.into_iter().flatten() {
+                        reference(&mut candidates, point, matches!(kind, Inference::Endpoint));
+                    }
+                }
+                if options.intersection {
+                    let [a, b] = edge.points.map(Vec3::from_array);
+                    if let Some(t) = crossing(origin, dir, a, b).filter(|t| (0.0..=1.0).contains(t))
+                    {
+                        let p = a.lerp(b, t);
+                        let d = distance(p);
+                        if d <= ENDPOINT_PICK_RADIUS {
+                            candidates.push((1, d, p, p, Inference::Intersection));
+                        }
+                    }
                 }
             }
         }
@@ -826,7 +833,9 @@ impl Geometry {
                 return make(target, Some(inference));
             }
         }
-        if let Some(hit) = self.edge_at(cursor, EdgePick::Reference(None, options)) {
+        if (references || options.intersection || options.edge)
+            && let Some(hit) = self.edge_at(cursor, EdgePick::Reference(None, options))
+        {
             let [a, b] = hit.edge.points.map(Vec3::from_array);
             if options.intersection
                 && let Some(t) = crossing(origin, dir, a, b)
@@ -1128,6 +1137,70 @@ mod tests {
             assert!(matches!(hit.inference, Some(Inference::FromPoint(_))), "x={x}");
             assert_eq!(hit.point.position, [x, -1., 0.]);
         }
+    }
+
+    #[test]
+    fn locked_direction_keeps_priority_and_visible_reference_order() {
+        let mut scene = RenderScene::default();
+        // The first crossing, the later endpoint and three midpoints all
+        // project to x=1. The first midpoint is hidden by the triangle.
+        for points in [
+            [[1., -1., 0.], [1., 2., 0.]],
+            [[1., 0., 0.], [1., 4., 0.]],
+            [[1., 2., 0.], [1., 4., 0.]],
+        ] {
+            scene.edges.push(Edge {
+                points,
+                ..Default::default()
+            });
+        }
+        scene.triangles.push(Triangle {
+            points: [[0.8, 0.3, 1.], [1.2, 0.3, 1.], [1., 0.7, 1.]],
+            ..Default::default()
+        });
+        let g = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900., 600.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        let frame = camera.frame(rect, g.bounds);
+        let cursor = |point| CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, point).unwrap(),
+        };
+        let start = ConstructionPoint {
+            position: [0.; 3],
+            normal: Vec3::Z.to_array(),
+        };
+        let pick = |options| {
+            g.locked_point_with(cursor(Vec3::X), start, None, ModelAxis::X, options)
+                .inference
+                .unwrap()
+        };
+        let mut options = InferenceOptions::default();
+        assert!(matches!(pick(options), Inference::Endpoint));
+        options.endpoint = false;
+        assert!(matches!(pick(options), Inference::Intersection));
+        options.intersection = false;
+        assert!(matches!(pick(options), Inference::FromPoint(p) if p == Vec3::new(1., 2., 0.)));
+        options.midpoint = false;
+        options.origin = false;
+        options.circle_center = false;
+        assert!(matches!(pick(options), Inference::FromPoint(_)));
+        options.edge = false;
+        assert!(matches!(pick(options), Inference::Axis(ModelAxis::X)));
+
+        // Turning off wire references must leave a face under the pointer usable.
+        let point = Vec3::new(1., 0.5, 1.);
+        let grip = ConstructionPoint {
+            position: [1., 0.5, 0.],
+            ..start
+        };
+        let hit = g.locked_point_with(cursor(point), grip, None, ModelAxis::Z, options);
+        assert!(matches!(hit.inference, Some(Inference::Face)));
+        assert_eq!(hit.point.position, point.to_array());
+        options.intersection = true;
+        assert!(matches!(pick(options), Inference::Intersection));
     }
 
     #[test]

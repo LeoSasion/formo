@@ -17,10 +17,7 @@ impl Replay {
         const REVIEW: &str = "qa-review-deletion";
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let id = egui::Id::new(FILE);
-        let capture = |label: &str| {
-            let path = self.path.with_file_name(format!("cut-corner-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "cut-corner");
         let remember = |name: &str, value: Value| {
             ctx.data_mut(|d| d.insert_temp(id.with(name), value));
         };

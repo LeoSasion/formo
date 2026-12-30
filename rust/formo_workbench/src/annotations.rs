@@ -2036,20 +2036,17 @@ impl Workbench {
                     axis,
                     offset,
                 },
-                DimensionEnds::Fixed(points) => {
-                    let mut request = formo_api::Request::new(formo_api::Action::Apply);
-                    request.base = Some(d.base);
-                    request.unit = formo_api::Unit::M;
-                    request.steps.push(formo_api::Step::AddFixedDimension {
-                        points,
-                        offset,
-                        axis,
-                    });
-                    crate::native::Job::Command {
-                        session: d.session,
-                        request,
-                    }
-                }
+                DimensionEnds::Fixed(points) => crate::native::Job::Command {
+                    session: d.session,
+                    request: crate::native::single_step(
+                        d.base,
+                        formo_api::Step::AddFixedDimension {
+                            points,
+                            offset,
+                            axis,
+                        },
+                    ),
+                },
             };
             self.native_snapshot(
                 ctx,

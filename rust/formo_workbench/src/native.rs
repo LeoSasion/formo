@@ -424,7 +424,7 @@ pub(crate) mod calculation;
 mod commands;
 pub(crate) mod scope;
 mod views;
-pub(crate) use commands::{array_factors, command, measurement, rectangle};
+pub(crate) use commands::{array_factors, command, measurement, rectangle, single_step};
 pub(crate) use views::Capture;
 impl Snapshot {
     fn track_added_guides(&mut self, results: &[formo_api::Outcome]) {
@@ -1246,9 +1246,7 @@ impl Projects {
                 return project.snapshot(vec![id]);
             }
             Job::ImportLayerTemplate { session, base, text, chinese } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::ImportLayerTemplate { text });
+                let request = single_step(base, formo_api::Step::ImportLayerTemplate { text });
                 return self.run_editor_request(session, request, false, &[]).map_err(|error| {
                     if chinese {
                         format!("图层模板未导入。{error}")
@@ -1277,11 +1275,10 @@ impl Projects {
                 };
                 let reply = match selection {
                     LayerSelection::Plane(id) => {
-                        let mut request = Request::new(formo_api::Action::Apply);
-                        request.base = Some(base);
-                        request.steps.push(formo_api::Step::EditSection {
+                        let step = formo_api::Step::EditSection {
                             edit: formo_api::SectionEdit::AssignLayer { id, layer, create },
-                        });
+                        };
+                        let request = single_step(base, step);
                         project.execute(request, Access::OWNER, None, &RequestControl::default())
                     }
                     LayerSelection::Pictures(materials) => {
@@ -1502,11 +1499,10 @@ impl Projects {
                     return Err(invalid.into());
                 }
                 if let Some(show) = visible {
-                    let mut request = Request::new(formo_api::Action::Apply);
-                    request.base = Some(base);
-                    request.steps.push(formo_api::Step::SetMemberVisibility {
+                    let step = formo_api::Step::SetMemberVisibility {
                         path, ids, hidden: !show,
-                    });
+                    };
+                    let request = single_step(base, step);
                     let reply = project.execute(request, Access::OWNER, None, &RequestControl::default());
                     if let Some(error) = reply.error {
                         return Err(if chinese { failure(error) } else { error.message });
@@ -1597,25 +1593,20 @@ impl Projects {
                 return self.run_editor_request(session, request, remove, &path);
             }
             Job::ConfirmedLineRemoval { session, base, name, layers } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::RemoveLin { name, layers });
+                let request = single_step(base, formo_api::Step::RemoveLin { name, layers });
                 return self.run_editor_request(session, request, true, &[]);
             }
             Job::ReleasePicture { session, base, id } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::UngroupReferenceImage { id });
+                let request = single_step(base, formo_api::Step::UngroupReferenceImage { id });
                 return self.run_editor_request(session, request, true, &[]);
             }
             Job::ConfirmedImageRemoval { session, base, materials, unlock } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(match materials.as_slice() {
+                let step = match materials.as_slice() {
                     [one] => formo_api::Step::RemoveReferenceImage { material: one.clone(), unlock },
                     _ if unlock => return Err("请逐张核对并解锁图片。".into()),
                     _ => formo_api::Step::RemoveReferenceImages { materials },
-                });
+                };
+                let request = single_step(base, step);
                 let mut snapshot = self.run_editor_request(session, request, true, &[])?;
                 // A locked picture's context menu can also target the face underneath.
                 // Removing just the placement preserves all mesh occurrence indices.
@@ -1623,25 +1614,19 @@ impl Projects {
                 return Ok(snapshot);
             }
             Job::ConfirmedImageExplosion { session, base, materials } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(match materials.as_slice() {
+                let step = match materials.as_slice() {
                     [one] => formo_api::Step::ExplodeReferenceImage { material: one.clone() },
                     _ => formo_api::Step::ExplodeReferenceImages { materials },
-                });
-                return self.run_editor_request(session, request, true, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::ConfirmedTextureRemoval {
                 session,
                 base,
                 name,
             } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request
-                    .steps
-                    .push(formo_api::Step::SetMaterialTexture { name, image: None });
-                return self.run_editor_request(session, request, true, &[]);
+                let step = formo_api::Step::SetMaterialTexture { name, image: None };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::EditWithRetainedRows { session, request, rows } => {
                 let path = match &rows {
@@ -1692,15 +1677,12 @@ impl Projects {
                         }
                     }
                 };
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.unit = formo_api::Unit::M;
-                request.steps.push(formo_api::Step::AddDimension {
+                let step = formo_api::Step::AddDimension {
                     target,
                     binding,
                     offset,
-                });
-                return self.run_editor_request(session, request, false, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), false, &[]);
             }
             Job::CutFace {
                 path,
@@ -1779,11 +1761,7 @@ impl Projects {
                 base,
                 indices,
             } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request
-                    .steps
-                    .push(formo_api::Step::RemoveGuides { indices });
+                let request = single_step(base, formo_api::Step::RemoveGuides { indices });
                 return self.run_editor_request(session, request, true, &[]);
             }
             Job::ConfirmedEmptyGroup {
@@ -1869,152 +1847,32 @@ impl Projects {
                         },
                     });
                 }
-                match extras {
-                    ReviewedExtras::CutCoveredCorners { hits } => {
-                        let mut projects = self.lock()?;
-                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                        if !path.is_empty()
-                            || !project.scope.ids.is_empty()
-                            || reviewed.is_some()
-                            || !matches!(request.steps.as_slice(), [formo_api::Step::EditTopology { .. }])
-                            || !commands::bind_local(project, &mut request)?
-                        {
-                            return Err("编辑范围已改变，请重新核对剪切范围。".into());
-                        }
-                        let reply = project.document.cut_reviewed_local_geometry(
-                            Access { remove: true, ..Access::OWNER },
-                            request,
-                        );
-                        if let Some(error) = reply.error {
-                            return Err(removal_failure(error));
-                        }
-                        if let [event] = reply.events.as_slice() {
-                            project.remember_selection_hits(event, hits, false);
-                        }
-                        project.last_edit = None;
-                        return project.snapshot(Vec::new());
+                if let ReviewedExtras::Remove(rows) = &mut extras {
+                    if !rows.guides.is_empty() {
+                        request.steps.push(formo_api::Step::RemoveGuides {
+                            indices: std::mem::take(&mut rows.guides),
+                        });
                     }
-                    ReviewedExtras::RemoveMemberCorners { complete, hits } => {
-                        let mut projects = self.lock()?;
-                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                        let instances = reviewed.ok_or("请重新核对组内删除范围。")?;
-                        if path.is_empty()
-                            || project.scope.ids != path
-                            || project.scope.family.is_some()
-                            || complete.is_empty()
-                            || !project.bind_scoped(&mut request, true)?
-                        {
-                            return Err("编辑范围已改变，请重新核对组内删除范围。".into());
-                        }
-                        let reply = project.document.remove_reviewed_member_corners(
-                            Access { remove: true, ..Access::OWNER },
-                            request,
-                            scoped_groups.unwrap_or_default(),
-                            &instances,
-                            &complete,
-                        );
-                        if let Some(error) = reply.error {
-                            return Err(removal_failure(error));
-                        }
-                        if let [event] = reply.events.as_slice() {
-                            project.remember_selection_hits(event, hits, false);
-                        }
-                        project.last_edit = None;
-                        return project.snapshot(Vec::new());
+                    if !rows.labels.is_empty() {
+                        request.steps.push(formo_api::Step::EditLeader {
+                            edit: formo_api::LeaderEdit::RemoveMany {
+                                indices: std::mem::take(&mut rows.labels),
+                            },
+                        });
                     }
-                    ReviewedExtras::KeepForCut(retained) => {
-                        let mut projects = self.lock()?;
-                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                        let local = !matches!(request.steps.as_slice(), [formo_api::Step::RemoveObjects { .. }]);
-                        let instances = reviewed.ok_or("请重新核对剪切范围。")?;
-                        if !path.is_empty() || !project.scope.ids.is_empty()
-                            || local && !commands::bind_local(project, &mut request)?
-                        {
-                            return Err("编辑范围已改变，请重新核对剪切范围。".into());
-                        }
-                        let reply = project.document.cut_reviewed_geometry_with_annotations(
-                            Access { remove: true, ..Access::OWNER },
-                            request,
-                            &instances,
-                            retained.guides,
-                            retained.dimensions,
-                            retained.labels,
-                        );
-                        if let Some(error) = reply.error {
-                            return Err(removal_failure(error));
-                        }
-                        project.last_edit = None;
-                        return project.snapshot(Vec::new());
-                    }
-                    ReviewedExtras::Remove(rows) => {
-                        if !rows.guides.is_empty() {
-                            request.steps.push(formo_api::Step::RemoveGuides { indices: rows.guides });
-                        }
-                        if !rows.labels.is_empty() {
-                            request.steps.push(formo_api::Step::EditLeader {
-                                edit: formo_api::LeaderEdit::RemoveMany { indices: rows.labels },
-                            });
-                        }
+                    if scoped_groups.is_none() && reviewed.is_none() {
+                        return self.run_editor_request(session, request, true, &path);
                     }
                 }
-                if let Some(whole) = scoped_groups {
-                    let mut projects = self.lock()?;
-                    let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                    if reviewed.is_none()
-                        || project.scope.ids != path
-                        || project.scope.family.is_some()
-                        || !request.steps.is_empty() && !project.bind_scoped(&mut request, true)?
-                    {
-                        return Err("编辑范围已改变，请重新核对子组。".into());
-                    }
-                    let access = Access {
-                        remove: true,
-                        ..Access::OWNER
-                    };
-                    let instances = reviewed.as_deref().unwrap_or_default();
-                    let reply = if request.steps.is_empty() {
-                        project.document.remove_reviewed_children(
-                            access,
-                            request.base.ok_or("请重新核对文档版本。")?,
-                            &path,
-                            whole,
-                            instances,
-                        )
-                    } else {
-                        project
-                            .document
-                            .remove_reviewed_member_selection(access, request, whole, instances)
-                    };
-                    if let Some(error) = reply.error {
-                        return Err(removal_failure(error));
-                    }
-                    project.last_edit = None;
-                    return project.snapshot(Vec::new());
-                }
-                if let Some(instances) = reviewed {
-                    let mut projects = self.lock()?;
-                    let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                    if !path.is_empty()
-                        || !project.scope.ids.is_empty()
-                        || !commands::bind_local(project, &mut request)?
-                    {
-                        return Err("编辑范围已改变，请重新核对选区。".into());
-                    }
-                    let reply = project.document.remove_reviewed_selection(
-                        Access {
-                            remove: true,
-                            ..Access::OWNER
-                        },
-                        request,
-                        &instances,
-                    );
-                    if let Some(error) = reply.error {
-                        return Err(removal_failure(error));
-                    }
-                    project.last_edit = None;
-                    return project.snapshot(Vec::new());
-                }
-                return self.run_editor_request(session, request, true, &path);
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                return project.erase_reviewed(
+                    request,
+                    &path,
+                    scoped_groups,
+                    reviewed.as_deref(),
+                    extras,
+                );
             }
             Job::ReplaceLetters {
                 session,
@@ -2023,40 +1881,34 @@ impl Projects {
                 settings,
                 glyphs,
             } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::SolidText {
+                let step = formo_api::Step::SolidText {
                     settings,
                     glyphs,
                     origin: [0.; 3],
                     normal: None,
                     replace: Some(id),
-                });
-                return self.run_editor_request(session, request, true, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::ConfirmedDimensions {
                 session,
                 base,
                 indices,
             } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::EditDimension {
+                let step = formo_api::Step::EditDimension {
                     edit: formo_api::DimensionEdit::Remove { indices },
-                });
-                return self.run_editor_request(session, request, true, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::ConfirmedLabel {
                 session,
                 base,
                 indices,
             } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::EditLeader {
+                let step = formo_api::Step::EditLeader {
                     edit: formo_api::LeaderEdit::RemoveMany { indices },
-                });
-                return self.run_editor_request(session, request, true, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::ConfirmedRoute {
                 session,
@@ -2064,16 +1916,14 @@ impl Projects {
                 id,
                 profile,
             } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::Terrain {
+                let step = formo_api::Step::Terrain {
                     edit: if profile {
                         formo_api::TerrainEdit::RemoveProfile { id }
                     } else {
                         formo_api::TerrainEdit::RemovePath { id }
                     },
-                });
-                return self.run_editor_request(session, request, true, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::ConfirmedWatermark {
                 session,
@@ -2082,15 +1932,13 @@ impl Projects {
                 pane,
                 id,
             } => {
-                let mut request = formo_api::Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::EditScene {
+                let step = formo_api::Step::EditScene {
                     edit: formo_api::SceneEdit::Watermarks {
                         pane,
                         edit: formo_api::WatermarkEdit::Remove { id },
                     },
-                });
-                return self.run_editor_request(session, request, true, &path);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &path);
             }
             Job::ConfirmedLayerRemoval { session, document, base, name, into, redo, chinese } => {
                 let mut projects = self.lock()?;
@@ -2102,12 +1950,10 @@ impl Projects {
                 return project.confirmed_layer_removal(&document, base, name, into, redo, chinese);
             }
             Job::ConfirmedLayerFolder { session, base, name } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::EditLayerFolder {
+                let step = formo_api::Step::EditLayerFolder {
                     edit: formo_api::LayerFolderEdit::Remove { name },
-                });
-                return self.run_editor_request(session, request, true, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::ConfirmedScene {
                 session,
@@ -2120,18 +1966,14 @@ impl Projects {
                 ) {
                     return Err("请重新确认要删除的场景。".into());
                 }
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::EditScene { edit });
+                let request = single_step(base, formo_api::Step::EditScene { edit });
                 return self.run_editor_request(session, request, true, &[]);
             }
             Job::ConfirmedSection { session, base, id } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request.steps.push(formo_api::Step::EditSection {
+                let step = formo_api::Step::EditSection {
                     edit: formo_api::SectionEdit::Remove { id },
-                });
-                return self.run_editor_request(session, request, true, &[]);
+                };
+                return self.run_editor_request(session, single_step(base, step), true, &[]);
             }
             Job::ConfirmedSolid {
                 session,
@@ -2139,11 +1981,7 @@ impl Projects {
                 operation,
                 ids,
             } => {
-                let mut request = Request::new(formo_api::Action::Apply);
-                request.base = Some(base);
-                request
-                    .steps
-                    .push(formo_api::Step::SolidTools { operation, ids });
+                let request = single_step(base, formo_api::Step::SolidTools { operation, ids });
                 return self.run_editor_request(session, request, true, &[]);
             }
             Job::ConfirmedRemoval {
@@ -2943,6 +2781,119 @@ impl Projects {
 mod tests;
 
 impl Project {
+    // Rebind the reviewed selection and commit it under the same project lock.
+    fn erase_reviewed(
+        &mut self,
+        mut request: Request,
+        path: &[String],
+        groups: Option<Vec<String>>,
+        reviewed: Option<&[String]>,
+        extras: ReviewedExtras,
+    ) -> Result<Snapshot, String> {
+        let access = Access {
+            remove: true,
+            ..Access::OWNER
+        };
+        let mut original_hits = None;
+        let reply = match extras {
+            ReviewedExtras::CutCoveredCorners { hits } => {
+                if !path.is_empty()
+                    || !self.scope.ids.is_empty()
+                    || reviewed.is_some()
+                    || !matches!(
+                        request.steps.as_slice(),
+                        [formo_api::Step::EditTopology { .. }]
+                    )
+                    || !commands::bind_local(self, &mut request)?
+                {
+                    return Err("编辑范围已改变，请重新核对剪切范围。".into());
+                }
+                original_hits = Some(hits);
+                self.document.cut_reviewed_local_geometry(access, request)
+            }
+            ReviewedExtras::RemoveMemberCorners { complete, hits } => {
+                let instances = reviewed.ok_or("请重新核对组内删除范围。")?;
+                if path.is_empty()
+                    || self.scope.ids != path
+                    || self.scope.family.is_some()
+                    || complete.is_empty()
+                    || !self.bind_scoped(&mut request, true)?
+                {
+                    return Err("编辑范围已改变，请重新核对组内删除范围。".into());
+                }
+                original_hits = Some(hits);
+                self.document.remove_reviewed_member_corners(
+                    access,
+                    request,
+                    groups.unwrap_or_default(),
+                    instances,
+                    &complete,
+                )
+            }
+            ReviewedExtras::KeepForCut(retained) => {
+                let local = !matches!(
+                    request.steps.as_slice(),
+                    [formo_api::Step::RemoveObjects { .. }]
+                );
+                let instances = reviewed.ok_or("请重新核对剪切范围。")?;
+                if !path.is_empty()
+                    || !self.scope.ids.is_empty()
+                    || local && !commands::bind_local(self, &mut request)?
+                {
+                    return Err("编辑范围已改变，请重新核对剪切范围。".into());
+                }
+                self.document.cut_reviewed_geometry_with_annotations(
+                    access,
+                    request,
+                    instances,
+                    retained.guides,
+                    retained.dimensions,
+                    retained.labels,
+                )
+            }
+            ReviewedExtras::Remove(_) => {
+                let instances = reviewed.ok_or("编辑范围已改变，请重新核对子组。")?;
+                if let Some(whole) = groups {
+                    if self.scope.ids != path
+                        || self.scope.family.is_some()
+                        || !request.steps.is_empty() && !self.bind_scoped(&mut request, true)?
+                    {
+                        return Err("编辑范围已改变，请重新核对子组。".into());
+                    }
+                    if request.steps.is_empty() {
+                        self.document.remove_reviewed_children(
+                            access,
+                            request.base.ok_or("请重新核对文档版本。")?,
+                            path,
+                            whole,
+                            instances,
+                        )
+                    } else {
+                        self.document
+                            .remove_reviewed_member_selection(access, request, whole, instances)
+                    }
+                } else {
+                    if !path.is_empty()
+                        || !self.scope.ids.is_empty()
+                        || !commands::bind_local(self, &mut request)?
+                    {
+                        return Err("编辑范围已改变，请重新核对选区。".into());
+                    }
+                    self.document
+                        .remove_reviewed_selection(access, request, instances)
+                }
+            }
+        };
+        if let Some(error) = reply.error {
+            return Err(removal_failure(error));
+        }
+        if let (Some(hits), [event]) = (original_hits, reply.events.as_slice()) {
+            self.remember_selection_hits(event, hits, false);
+        }
+        self.last_edit = None;
+        self.snapshot(Vec::new())
+    }
+
     // Track only original pointer hits. The document decides which rows
     // belong in the restored selection at the current scope and revision.
     fn remember_selection_hits(

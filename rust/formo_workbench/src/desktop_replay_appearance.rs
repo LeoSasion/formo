@@ -55,10 +55,7 @@ impl Replay {
                 d.get_temp::<(ThemePreference, egui::Color32, egui::Color32)>(id.with("paint"))
             })
             .ok_or("missing original appearance")?;
-        let capture = |label: &str| {
-            let path = self.path.with_file_name(format!("appearance-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "appearance");
         let mut button = |first: u16, name: &str| click(ctx, raw, n - first, name);
         eprintln!(
             "appearance {n} {theme:?} paper={:?} marker={:?}",

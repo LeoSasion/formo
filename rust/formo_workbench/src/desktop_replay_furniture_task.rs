@@ -148,14 +148,7 @@ impl Replay {
             92 => Some("final"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || {
-                let path = self
-                    .path
-                    .with_file_name(format!("furniture-task-{label}.png"));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-            })
-        {
+        if !self.capture_step(ctx, "furniture-task", shot) {
             return Ok(false);
         }
         eprintln!(

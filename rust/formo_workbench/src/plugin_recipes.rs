@@ -164,8 +164,13 @@ impl Endpoint {
         // Count the final request envelope including base and operation_id.
         // Only the service needs to decode it. Native execution retains the
         // original typed request, including the full precision of its values.
-        let bytes = serde_json::to_vec(&request).map_err(|_| disconnected())?;
-        if bytes.len() > MAX_REQUEST_BYTES {
+        let mut bytes = Vec::new();
+        let size = match self {
+            Self::Native { .. } => formo_api::json_byte_len(&request),
+            Self::Service(_) => serde_json::to_writer(&mut bytes, &request).map(|()| bytes.len()),
+        }
+        .map_err(|_| disconnected())?;
+        if size > MAX_REQUEST_BYTES {
             return Err(Failure::new("limit", "Plugin request exceeds 1 MiB."));
         }
         let needs_write = request.requires_write_grant();
@@ -401,6 +406,25 @@ fn assert_example_tools(tools: &[Value]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_endpoints_bound_the_complete_request_before_dispatch() {
+        let providers = Providers {
+            registry: Registry::default(),
+            writable: RwLock::new(false),
+        };
+        for endpoint in [
+            Endpoint::Native { projects: Default::default(), session: String::new() },
+            Endpoint::Service(String::new()),
+        ] {
+            let mut request = formo_api::Request::new(Action::Query);
+            request.base = Some("x".repeat(MAX_REQUEST_BYTES));
+            let err = endpoint
+                .guest(&providers, "missing", &[], request, &RequestControl::default())
+                .unwrap_err();
+            assert_eq!(err.code, "limit");
+        }
+    }
 
     #[test]
     fn no_implicit_plugins_or_path_arguments() {

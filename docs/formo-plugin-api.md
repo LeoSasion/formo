@@ -4,6 +4,8 @@
 
 正式插件开发语言为 Rust。当前可交付的扩展包括按入口注册的命令与原生桌面的有状态建模工具。第三方 Rust 代码编译为 WASM，可按授权读取真实模型，运行自己的算法，返回分析结果或交给宿主提交一批建模步骤。旧插件继续随已有宿主运行，迁移按实际功能验收，不承诺 Python API、类继承、monkey patch 或动态替换兼容。前端交互与视觉实现由工作台设计线程负责。
 
+从源码运行以下插件示例时，先在同一个终端[定位插件输出目录](../CONTRIBUTING.md#定位插件输出目录)并[构建模块](#编译和执行示例)。使用含示例插件的 Windows 独立包时，从解压目录的 `plugins/` 读取模块。[本地打包](../CONTRIBUTING.md#独立桌面构建)需加 `-WithPlugins` 才会生成该目录。
+
 ## 独立桌面接入
 
 从[独立工作台](rust-standalone.md)的“窗口 → 建模配方”调用。可选示例见[本机启用步骤](standalone-plugins.txt)。普通配方由当前文档的使用者发起。插件命令必须在当前宿主登记，按命令声明与本机授权的交集执行。只读命令无法借用其他命令的写权限。写入资源还要求资源写权限。调用插件不授予历史控制权。
@@ -73,7 +75,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 [Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor], documents = [Lifetime]);` 注册。它按一页事务统计涉及的不同对象数、顶层对象净增减、撤销与重做次数、变化主题。用 `Changes::top_level_delta()` 统计顶层净变化。两件[编成一组](formo-api.md#编组和解组已有构件)时会新增父组、移入两件，净变化为 −1。解组或撤销编组时为 +1。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
 
-1. 用下方构建命令生成 `formo_model_info.wasm`。本机在 `FORMO_WASM_PLUGINS` 中声明绝对路径，或启动 `formo mcp --plugin rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm`。读取无需授予建模写权限。
+1. 用下方构建命令生成 `formo_model_info.wasm`。本机在 `FORMO_WASM_PLUGINS` 中声明绝对路径，或启动 `formo mcp --plugin "$wasmDir/formo_model_info.wasm"`。读取无需授予建模写权限。
 2. 先取文档修订。CLI 和 MCP 调用 `formo.info.activity` 时传 `{"action":"query","arguments":{"since":"上一修订","filter":{"topics":["geometry"]}}}`。只能在同一打开会话中续读。单独启动 CLI 时可通过已授权的 `--workbench` 绑定同一文档。
 3. 查询的 `results[0]` 始终保留[完整事件页](formo-api.md#观察器投递与恢复)。有匹配项时再返回 `plugin.data`。空页不调用插件，也没有 `plugin`。分页时使用 `next`，不能使用文档当前版本 `plugin.source_revision` 代替它。相同游标可以重读，调用方要避免重复计数。
 4. 在原生桌面「建模配方」中，可分别执行以下三条命令。省略 `since` 从当前显示版本开始。每个命令同时只能有一个订阅。切换过滤范围前先取消，按新范围重取快照。
@@ -151,10 +153,10 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 ## 让插件读取拓扑并返回诊断
 
-[示例扩展](../rust/plugins/solids/src/lib.rs)只依赖公开 SDK、serde 和 schemars。按下节编译后运行下列命令，从[现有两层模型](../examples/model/assembly.fm)读取一个嵌套构件。
+[示例扩展](../rust/plugins/solids/src/lib.rs)只依赖公开 SDK、serde 和 schemars。按[编译和执行示例](#编译和执行示例)构建后运行下列命令，从[现有两层模型](../examples/model/assembly.fm)读取一个嵌套构件。
 
 ```sh
-cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin rust/target/wasm32-unknown-unknown/release/formo_solids.wasm --command formo.solid.inspect
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin "$wasmDir/formo_solids.wasm" --command formo.solid.inspect
 ```
 
 * 通过 `export_plugin!("formo.solid", recipes = [], extensions = [Inspect, Fill, Align, Attributes]);` 注册。每个 [Extension](../rust/formo_plugin_api/src/extension.rs) 声明入口、权限、输入、临时状态与输出类型。宿主发布输入模式，完整发现还会发布 `outputSchema` 和 `_meta["formo/execution"] = "extension"`。
@@ -193,7 +195,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 3. 用 CLI 或 MCP 的 `formo.tools.wall` 直接传参数，跳过采集过程。对照[相同尺寸的配方](../examples/model/tool-wall.json)，把下面的命令放在仓库根目录执行。MCP 的提交还需要当前版本和入口授权。
 
 ```sh
-cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm --command formo.tools.wall
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin "$wasmDir/formo_wall_tool.wasm" --command formo.tools.wall
 ```
 
 ### 实现自己的工具
@@ -251,12 +253,11 @@ cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p 
 
 `formo.example.wall` 的 `arguments` 可带[工作平面](formo-api.md#在任意工作平面画矩形)。传入 `{"length_mm":4000,"thickness_mm":2000,"height_mm":250,"origin_mm":[2000,3000,1000],"plane":{"normal":[0,-3,4]}}` 会按局部 X、Y、Z 建一块斜板。需要改变面内长边方向时，在 `plane` 中增加 `x_hint`。Rust 侧用 `formo_plugin_api::WorkPlane`，已有 `Step::Rectangle` 构造式在原 XY 路径补 `plane: None`。旧 JSON 配方可以省略此字段。详见[跨入口测试](../tests/test_formo_model_workplane.py)。
 
-以下示例假定使用 Cargo 默认的 `rust/target` 目录。自定义构建目录时相应调整路径。Windows 下可在 PowerShell 执行。
+下文的 PowerShell 示例复用[前面解析的路径](../CONTRIBUTING.md#定位插件输出目录)。如已解压含示例插件的独立包，可改用包内的 `tools/formo-cli.exe` 和 `plugins/`，配方路径仍以源码仓库为准。
 
 ```powershell
-# 此处使用 Cargo 开发构建。Windows 独立包从根目录使用 tools/formo-cli.exe 和 plugins/formo_wall.wasm。
-$cli = 'rust/target/release/formo.exe'
-$guest = 'rust/target/wasm32-unknown-unknown/release/formo_wall.wasm'
+$cli = Join-Path $cargoTarget "release/formo.exe"
+$guest = "$wasmDir/formo_wall.wasm"
 & $cli schema --plugin $guest
 '{"action":"apply","arguments":{"length_mm":4000,"thickness_mm":200,"height_mm":3000}}' |
     & $cli run --plugin $guest --command formo.example.wall --output wall-plugin.fm
@@ -545,7 +546,7 @@ $ids = @($slab.events[0].changes.created[0])
 [楼层插件](../rust/plugins/levels/src/lib.rs)的 `formo.levels.place` 在一个事务里按绝对标高摆放同一个组件，并保存本次楼层表。需要 1 至 128 个按标高严格递增的楼层。`anchor_mm` 省略时为 [0, 0]。重复执行会新增摆放并替换同一版本的楼层表。已有未版本化楼层表须先经显式升级。以下 PowerShell 示例使用仓库根目录和前面的 `$cli`，请使用空闲的输出文件名。
 
 ```powershell
-$levels = 'rust/target/wasm32-unknown-unknown/release/formo_levels.wasm'
+$levels = "$wasmDir/formo_levels.wasm"
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 $seed = & $cli run examples/model/level-source.json --output level-source.fm | ConvertFrom-Json
 if (!$seed.ok) { throw '无法新建楼板' }
@@ -629,7 +630,7 @@ $building | ConvertTo-Json -Depth 10 -Compress |
 用[资源配方](../examples/model/level-bundle.json)创建 `.iglib`，然后让楼层插件把它安装到新的 FORMO 文档。插件收发字节，文件路径由 CLI 指定。变更可与其他建模步骤一起撤销。使用新的输出文件名。
 
 ```powershell
-$levels = 'rust/target/wasm32-unknown-unknown/release/formo_levels.wasm'
+$levels = "$wasmDir/formo_levels.wasm"
 $created = & $cli run examples/model/level-bundle.json --output floor.iglib | ConvertFrom-Json
 $package = $created.results[-1]
 @{ action = 'apply'; arguments = @{ data_base64 = $package.data_base64 } } |
@@ -651,7 +652,7 @@ $package = $created.results[-1]
 CLI、MCP 和桌面端复用 [formo_plugin_host](../rust/formo_plugin_host/src/lib.rs)。每个模块返回一份清单与命令配方，无法持有活动文档。编辑、检查和撤销重做都由原来的文档执行器处理。下例从已有的 `wall-plugin.fm` 读取墙体 ID，并在同一进程注册建模与检查两个插件。
 
 ```powershell
-$check = 'rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm'
+$check = "$wasmDir/formo_inspector.wasm"
 $plugins = @('--plugin', $guest, '--plugin', $check)
 & $cli schema @plugins
 $objects = '{"version":1,"action":"query","steps":[{"op":"list"}]}' |

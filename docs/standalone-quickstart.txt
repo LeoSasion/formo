@@ -1,4 +1,4 @@
-FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
+FORMO 0.1.1 Alpha · 独立 Rust 桌面版（Windows x64）
 
 样板工程和配方在 examples 文件夹。请从解压后的根目录运行以下命令。
 先阅读 info\RELEASE.txt。请用工程副本试用，保留原件。按 Esc 取消未确认的操作。
@@ -123,7 +123,7 @@ tools\formo-cli.exe 是无界面工具。需要重新生成样板时，在解压
 输出使用新文件名。构建信息见 info\BUILD.txt，依赖和字体声明随包提供。
 附带插件的包另有 plugins\PLUGINS.txt。七个 Rust 示例默认关闭，按需启用并单独授权写入。
 
-FORMO 0.1.0 Alpha · Standalone Rust desktop for Windows x64
+FORMO 0.1.1 Alpha · Standalone Rust desktop for Windows x64
 
 Find sample files and recipes under examples. Run commands from the extracted root folder.
 Read info\RELEASE.txt first. Work on a copy and keep the original. Esc cancels a pending tool.

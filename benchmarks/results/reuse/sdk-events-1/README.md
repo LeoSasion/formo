@@ -29,7 +29,8 @@ Windows x64 GNU，Rust 1.100.1 release，Python 3.14.3。每组预热 1 次，�
 以 `0ecf2f83` 为预算修正版本。使用该提交的工作台、编译扩展、CLI 和同版模块。预分配版本见本页所在提交的示例源文件。初测使用预算修正前的固定 `CALL_FUEL`，记录只供定位失败。[构建和环境变量](../../../reuse/README.md#多插件会话)另见测试说明。使用新的输出位置，开启空闲的本地测试环境并确保没有其他 FORMO 客户端。
 
 ```powershell
-$env:FORMO_INFO_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm).Path
+$cargoTarget = (cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json).target_directory
+$env:FORMO_INFO_WASM = (Resolve-Path -LiteralPath "$cargoTarget/wasm32-unknown-unknown/release/formo_model_info.wasm").Path
 $env:FORMO_AUDIT_RUNS = "9"
 $env:RAYON_NUM_THREADS = "1"
 $env:OMP_NUM_THREADS = "1"

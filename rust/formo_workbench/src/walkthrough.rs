@@ -1,6 +1,6 @@
 use std::{sync::mpsc, time::Duration};
 
-use eframe::egui::{self, Align, Context, Id, Key, Pos2, RichText, Stroke, Ui, Vec2};
+use eframe::egui::{self, Context, Id, Key, Pos2, RichText, Stroke, Ui, Vec2};
 use glam::Vec3;
 use serde::Deserialize;
 use serde_json::json;
@@ -448,124 +448,98 @@ impl Workbench {
         };
         let mut close = false;
         let colors = chrome::colors(ui);
-        egui::TopBottomPanel::bottom("walkthrough_footer")
-            .frame(
-                egui::Frame::new()
-                    .fill(colors.panel)
-                    .inner_margin(super::inspector::panel_margin(ui, 16)),
-            )
-            .show_inside(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    close = ui
-                        .add(
-                            egui::Button::new(self.t("Exit walk", "退出漫游"))
-                                .min_size(Vec2::new(88.0, 36.0)),
-                        )
-                        .clicked();
-                });
-            });
+        super::inspector::settings_footer(ui, "walkthrough_footer", |ui| {
+            close = ui
+                .add(
+                    egui::Button::new(self.t("Exit walk", "退出漫游"))
+                        .min_size(Vec2::new(88.0, 36.0)),
+                )
+                .clicked();
+        });
         let mut picked = None;
         let mut length = None;
-        egui::ScrollArea::vertical()
-            .id_salt("walkthrough_panel")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(super::inspector::panel_margin(ui, 20))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 7.0;
-                        ui.label(
-                            RichText::new(self.t("Viewport navigation", "视口导航")).size(22.0),
-                        );
-                        let (en, zh) = mode.label();
-                        ui.label(RichText::new(self.t(en, zh)).color(colors.muted));
-                        ui.label(RichText::new(self.t("Navigation mode", "导航模式")).size(17.0));
-                        let columns = if ui.available_width() >= 292.0 { 2 } else { 1 };
-                        let width =
-                            (ui.available_width() - 8.0 * (columns - 1) as f32) / columns as f32;
-                        for row in Mode::ALL.chunks(columns) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                for &entry in row {
-                                    let (en, zh) = entry.label();
-                                    let label = self.t(en, zh);
-                                    let (id, rect) = ui.allocate_space(Vec2::new(width, 40.0));
-                                    if chrome::sidebar_tab(
-                                        ui,
-                                        rect,
-                                        id,
-                                        self.icons.image(entry.icon(), 18.0),
-                                        label,
-                                        entry == mode,
-                                        Some(7.0),
-                                    )
-                                    .clicked()
-                                    {
-                                        picked = Some(entry);
-                                    }
-                                }
-                            });
-                        }
-                        ui.separator();
-                        ui.label(RichText::new(self.t("Eye level", "观察高度")).size(17.0));
-                        let draft = Id::new("walkthrough_eye_draft");
-                        let mut value = ui
-                            .data(|data| data.get_temp::<String>(draft))
-                            .unwrap_or_else(|| {
-                                self.units.length(self.walkthrough.prefs.eye_height)
-                            });
-                        field_row(
+        super::inspector::settings_body(ui, "walkthrough_panel", |ui| {
+            ui.spacing_mut().item_spacing.y = 7.0;
+            ui.label(RichText::new(self.t("Viewport navigation", "视口导航")).size(22.0));
+            let (en, zh) = mode.label();
+            ui.label(RichText::new(self.t(en, zh)).color(colors.muted));
+            ui.label(RichText::new(self.t("Navigation mode", "导航模式")).size(17.0));
+            let columns = if ui.available_width() >= 292.0 { 2 } else { 1 };
+            let width = (ui.available_width() - 8.0 * (columns - 1) as f32) / columns as f32;
+            for row in Mode::ALL.chunks(columns) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for &entry in row {
+                        let (en, zh) = entry.label();
+                        let label = self.t(en, zh);
+                        let (id, rect) = ui.allocate_space(Vec2::new(width, 40.0));
+                        if chrome::sidebar_tab(
                             ui,
-                            if mode == Mode::Position {
-                                self.t("Height offset", "高度偏移")
-                            } else {
-                                self.t("Eye height", "眼高")
-                            },
-                            |ui| {
-                                let field = ui.add(chrome::dialog_input(
-                                    egui::TextEdit::singleline(&mut value)
-                                        .id(draft)
-                                        .return_key(None),
-                                ));
-                                if field.changed() {
-                                    ui.data_mut(|data| data.insert_temp(draft, value.clone()));
-                                }
-                                if field.has_focus()
-                                    && ui.input_mut(|input| {
-                                        input.consume_key(egui::Modifiers::NONE, Key::Escape)
-                                    })
-                                {
-                                    ui.data_mut(|data| data.remove::<String>(draft));
-                                    field.surrender_focus();
-                                }
-                                if field.has_focus()
-                                    && ui.input_mut(|input| {
-                                        input.consume_key(egui::Modifiers::NONE, Key::Enter)
-                                    })
-                                {
-                                    length = Some(value.clone());
-                                }
-                            },
-                        );
-                        if let Some(hint) = self.walkthrough_hint() {
-                            ui.separator();
-                            ui.label(RichText::new(hint).color(colors.muted));
-                            if mode == Mode::Walk {
-                                ui.label(self.t(
-                                    "Ctrl runs · Shift strafes or rises · Alt passes walls",
-                                    "Ctrl 加速 · Shift 平移或升降 · Alt 穿墙",
-                                ));
-                            } else if mode == Mode::FirstPerson {
-                                ui.label(
-                                    self.t(
-                                        "Shift runs · Alt passes walls",
-                                        "Shift 加速 · Alt 穿墙",
-                                    ),
-                                );
-                            }
+                            rect,
+                            id,
+                            self.icons.image(entry.icon(), 18.0),
+                            label,
+                            entry == mode,
+                            Some(7.0),
+                        )
+                        .clicked()
+                        {
+                            picked = Some(entry);
                         }
-                    });
-            });
+                    }
+                });
+            }
+            ui.separator();
+            ui.label(RichText::new(self.t("Eye level", "观察高度")).size(17.0));
+            let draft = Id::new("walkthrough_eye_draft");
+            let mut value = ui
+                .data(|data| data.get_temp::<String>(draft))
+                .unwrap_or_else(|| self.units.length(self.walkthrough.prefs.eye_height));
+            field_row(
+                ui,
+                if mode == Mode::Position {
+                    self.t("Height offset", "高度偏移")
+                } else {
+                    self.t("Eye height", "眼高")
+                },
+                |ui| {
+                    let field = ui.add(chrome::dialog_input(
+                        egui::TextEdit::singleline(&mut value)
+                            .id(draft)
+                            .return_key(None),
+                    ));
+                    if field.changed() {
+                        ui.data_mut(|data| data.insert_temp(draft, value.clone()));
+                    }
+                    if field.has_focus()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, Key::Escape)
+                        })
+                    {
+                        ui.data_mut(|data| data.remove::<String>(draft));
+                        field.surrender_focus();
+                    }
+                    if field.has_focus()
+                        && ui
+                            .input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter))
+                    {
+                        length = Some(value.clone());
+                    }
+                },
+            );
+            if let Some(hint) = self.walkthrough_hint() {
+                ui.separator();
+                ui.label(RichText::new(hint).color(colors.muted));
+                if mode == Mode::Walk {
+                    ui.label(self.t(
+                        "Ctrl runs · Shift strafes or rises · Alt passes walls",
+                        "Ctrl 加速 · Shift 平移或升降 · Alt 穿墙",
+                    ));
+                } else if mode == Mode::FirstPerson {
+                    ui.label(self.t("Shift runs · Alt passes walls", "Shift 加速 · Alt 穿墙"));
+                }
+            }
+        });
         if close {
             self.walkthrough.close();
         } else if let Some(mode) = picked {

@@ -25,12 +25,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(label)))
                 .ok_or_else(|| format!("missing {label} at {n}"))
         };
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("explode-mixed-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "explode-mixed");
         let edges = || -> Result<Vec<[[f32; 3]; 2]>, String> {
             let session = self.app.session.clone().ok_or("missing session")?;
             let drawing = self

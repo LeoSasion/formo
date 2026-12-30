@@ -386,6 +386,45 @@ fn measure_dense_transform_snap() {
 }
 
 #[test]
+fn box_select_keeps_order_and_distinguishes_crossing_from_containment() {
+    let rect = Rect::from_center_size(Pos2::ZERO, Vec2::splat(2.));
+    let area = Rect::from_center_size(Pos2::ZERO, Vec2::splat(1.));
+    let mut frame = Camera::default().frame(rect, Bounds::default());
+    frame.transform = Mat4::IDENTITY; // Use clip coordinates, with z between 0 and 1.
+    let center = [0., 0., 0.5];
+    let clipped = [0.1, 0.1, -0.1];
+    let left = [-0.8, 0., 0.5];
+    let right = [0.8, 0., 0.5];
+    let edge = |id: &str, points| Edge {
+        object: Some(id.into()),
+        points,
+        ..Default::default()
+    };
+    let mut g = Geometry::default();
+    g.triangles.push(Triangle {
+        object: Some("partial".into()),
+        points: [clipped, left, center],
+        ..Default::default()
+    });
+    g.line_segments = vec![
+        edge("inside", [center, [0.2, 0., 0.5]]),
+        edge("clipped", [center, clipped]),
+        edge("mixed", [center, [0., 0.2, 0.5]]),
+        edge("mixed", [right, [0.9, 0., 0.5]]),
+        edge("across", [left, right]),
+        edge("across", [right, [0.9, 0., 0.5]]),
+    ];
+    for _ in 0..2 {
+        assert_eq!(g.box_select(frame, rect, area, false), ["inside"]);
+        assert_eq!(
+            g.box_select(frame, rect, area, true),
+            ["across", "inside", "mixed", "partial"]
+        );
+        g.line_segments.reverse();
+    }
+}
+
+#[test]
 fn picking_blocks_match_full_scan_in_perspective_and_elevation() {
     let make = || {
         let mut raw = scene(1_100, 0);

@@ -1579,10 +1579,7 @@ fn dispatch_menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>
         request,
         formo_api::EventOrigin::Menu,
         &super::RequestControl::default(),
-        &formo_api::EventSource {
-            entry: formo_api::EventEntry::Workbench,
-            plugin_command: None,
-        },
+        &super::WORKBENCH_SOURCE,
     )
     .map(|_| ())
 }

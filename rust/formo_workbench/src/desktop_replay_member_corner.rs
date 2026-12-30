@@ -46,12 +46,7 @@ impl Replay {
         let id = egui::Id::new(FILE);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("member-corner-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "member-corner");
         let remember =
             |name: &str, value: Value| ctx.data_mut(|d| d.insert_temp(id.with(name), value));
         let recall = |name: &str| {

@@ -15,9 +15,12 @@
 
 ## 固定源码、依赖和上游测试
 
+在单独的 PowerShell 会话中复测。先解析本项目的 Cargo 输出目录，FORMO 各轮复用同一缓存。外部候选代码、插桩探针和正式构建的编译参数不同，分别放在本次实验目录内，避免互相覆盖。下面给出本机 D 盘的路径，其他机器按[缓存规则](../../AGENTS.md#shared-build-cache-on-windows)选有足够空间的本地盘。测试证据保存在缓存之外。
+
 ```powershell
 $repo = (Get-Location).Path
-$lab = Join-Path $env:TEMP ("formo-audit-" + [guid]::NewGuid().ToString('N'))
+$lab = Join-Path 'D:/' ("formo-audit-" + [guid]::NewGuid().ToString('N'))
+$cargoTarget = (cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json).target_directory
 $env:PYTHONUTF8 = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:QT_QPA_PLATFORM = 'offscreen'
@@ -63,15 +66,15 @@ cargo build --locked --release --manifest-path $man -p sculta-wasm --target wasm
 $env:CARGO_TARGET_DIR = "$lab/probe-target"
 cargo build --release --locked --manifest-path benchmarks/sculta/native/Cargo.toml
 Copy-Item -LiteralPath "$lab/probe-target/release/sculta_probe.dll" -Destination "$lab/probe/sculta_probe.pyd"
-$env:CARGO_TARGET_DIR = "$lab/model-target"
+$env:CARGO_TARGET_DIR = $cargoTarget
 cargo build --release --locked --manifest-path rust/Cargo.toml -p formo
 cargo build --release --locked --manifest-path rust/Cargo.toml -p formo --examples
 cargo build --release --locked --manifest-path rust/Cargo.toml -p formo_wall --target wasm32-unknown-unknown
 python -m maturin build --locked --release --manifest-path rust/formo_core/Cargo.toml -o "$lab/wheels"
 $wheel = Get-ChildItem -LiteralPath "$lab/wheels" -Filter '*.whl' | Select-Object -First 1
 python -m zipfile -e $wheel.FullName "$lab/expanded"
-$env:FORMO_CLI = "$lab/model-target/release/formo.exe"
-$env:FORMO_WALL_WASM = "$lab/model-target/wasm32-unknown-unknown/release/formo_wall.wasm"
+$env:FORMO_CLI = "$cargoTarget/release/formo.exe"
+$env:FORMO_WALL_WASM = "$cargoTarget/wasm32-unknown-unknown/release/formo_wall.wasm"
 $env:PYTHONPATH = "$lab/expanded;$lab/probe;$repo;$lab/deps"
 python -B benchmarks/reuse/fixtures.py --lab $lab
 python -B benchmarks/reuse/skp_cases.py $lab prepare
@@ -105,7 +108,7 @@ try {
     & "$lab/bench-target/release/audit-acadrust.exe" --audit-proxies > "$out/drawing-proxies.jsonl"
 } finally { Pop-Location }
 python -B benchmarks/reuse/agent.py > "$out/agent.jsonl"
-& "$lab/model-target/release/examples/measure_recipe.exe" > "$out/core.jsonl"
+& "$cargoTarget/release/examples/measure_recipe.exe" > "$out/core.jsonl"
 $env:PYTHONPATH = "$lab/occt;$env:PYTHONPATH"
 python -B benchmarks/reuse/step_readback.py "$out/step" > "$out/occt.jsonl"
 python -B benchmarks/reuse/summary.py $out --only index booleans file_diff batch api
@@ -134,7 +137,7 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --dest "$lab/summ
 ```powershell
 python -B benchmarks/reuse/fm.py "$out/cases" "$lab/fm0.exe" "$lab/fm1.exe" > "$out/check-fm0-fm1.jsonl"
 python -B benchmarks/reuse/fm.py "$out/cases" "$lab/fm1.exe" "$lab/fm2.exe" > "$out/check-fm1-fm2.jsonl"
-python -B benchmarks/reuse/read_cases.py "$out/cases" $env:FORMO_CLI "$lab/model-target/release/examples/measure_open.exe" > "$out/read.jsonl"
+python -B benchmarks/reuse/read_cases.py "$out/cases" $env:FORMO_CLI "$cargoTarget/release/examples/measure_open.exe" > "$out/read.jsonl"
 # 下面举例测量 large2，按表切换 wheel 和适配器后再测配对版本
 $env:PYTHONPATH = "$lab/large2/expanded;$repo;$lab/deps"
 python -B benchmarks/reuse/live_cases.py --label large2 --adapter "$lab/large2/scripts/workbench_model_api.py" > "$out/large2.jsonl"
@@ -148,7 +151,7 @@ python -B benchmarks/reuse/live_cases.py --label large2 --adapter "$lab/large2/s
 
 ```powershell
 New-Item -ItemType Directory -Path "$out/shared-1" | Out-Null
-& "$lab/model-target/release/examples/measure_instances.exe" > "$out/shared-1/native.jsonl"
+& "$cargoTarget/release/examples/measure_instances.exe" > "$out/shared-1/native.jsonl"
 python -B benchmarks/reuse/instances.py > "$out/shared-1/agents.jsonl"
 python -B benchmarks/reuse/summary.py $out --only index shared
 ```
@@ -161,7 +164,7 @@ python -B benchmarks/reuse/summary.py $out --only index shared
 $env:FORMO_AUDIT_RUNS="9"
 $adapter="$src/scripts/workbench_model_api.py"
 python -B benchmarks/reuse/lookup.py --label $label --adapter $adapter > "$pair/$label.jsonl"
-& "$lab/model-target/release/examples/measure_instances.exe" > "$pair/native-$label.jsonl"
+& "$cargoTarget/release/examples/measure_instances.exe" > "$pair/native-$label.jsonl"
 python -B benchmarks/reuse/lookup.py --label $label --adapter $adapter --counts 5000 --profile > "$pair/profile-$label.jsonl"
 python -B benchmarks/reuse/summary.py $out --only index optimization
 ```
@@ -475,7 +478,7 @@ python -B benchmarks/reuse/summary.py $out --only index menus optimization
 
 ```powershell
 cargo build --release --locked --manifest-path rust/Cargo.toml --target wasm32-unknown-unknown -p formo_levels
-$env:FORMO_LEVELS_WASM = (Resolve-Path 'rust/target/wasm32-unknown-unknown/release/formo_levels.wasm').Path
+$env:FORMO_LEVELS_WASM = (Resolve-Path "$cargoTarget/wasm32-unknown-unknown/release/formo_levels.wasm").Path
 $env:FORMO_AUDIT_RUNS = '9'
 $env:RAYON_NUM_THREADS = '1'
 New-Item -ItemType Directory -Force -Path "$out/document-data-1" | Out-Null
@@ -579,8 +582,8 @@ $dir = "$out/palette-files-1"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $env:FORMO_AUDIT_RUNS = '9'
 $env:RAYON_NUM_THREADS = '1'
-$cli = 'rust/target/release/formo.exe'
-$reader = 'rust/target/release/examples/measure_open.exe'
+$cli = "$cargoTarget/release/formo.exe"
+$reader = "$cargoTarget/release/examples/measure_open.exe"
 # 在基线生成一次
 python -B benchmarks/reuse/workbench_files.py $cases $cli $reader --palette --prepare > "$dir/fixtures.jsonl"
 $label = 'linear'
@@ -618,9 +621,9 @@ $dir = "$out/previews-1"
 New-Item -ItemType Directory -Force $dir | Out-Null
 $env:FORMO_AUDIT_RUNS = '9'
 $env:RAYON_NUM_THREADS = '1'
-$env:FORMO_CLI = 'rust/target/release/formo.exe'
-$env:FORMO_WALL_WASM = 'rust/target/wasm32-unknown-unknown/release/formo_wall.wasm'
-$env:FORMO_INSPECTOR_WASM = 'rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm'
+$env:FORMO_CLI = "$cargoTarget/release/formo.exe"
+$env:FORMO_WALL_WASM = "$cargoTarget/wasm32-unknown-unknown/release/formo_wall.wasm"
+$env:FORMO_INSPECTOR_WASM = "$cargoTarget/wasm32-unknown-unknown/release/formo_inspector.wasm"
 $label = 'first'
 python -B benchmarks/reuse/previews.py > "$dir/$label.jsonl"
 # 两版文件齐备后

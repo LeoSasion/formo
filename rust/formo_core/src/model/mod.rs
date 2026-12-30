@@ -980,6 +980,11 @@ pub fn decode_message(message: serde_json::Value) -> Result<Request> {
     })
 }
 
+const WORKBENCH_SOURCE: EventSource = EventSource {
+    entry: EventEntry::Workbench,
+    plugin_command: None,
+};
+
 fn execute_json(host: &mut impl Host, access: Access, bytes: &[u8], entry: EventEntry) -> Reply {
     match decode(bytes) {
         Ok(request) => execute_controlled(
@@ -1106,6 +1111,48 @@ enum GestureMode<'a> {
     },
 }
 
+// These steps can stand alone after the removal grant is checked. Selected
+// roots and erased elements still require the selection checks in dispatch.
+fn is_standalone_removal(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::EditScene {
+            edit: formo_api::SceneEdit::Remove { .. }
+                | formo_api::SceneEdit::RemoveFolder { .. }
+                | formo_api::SceneEdit::Watermarks {
+                    edit: formo_api::WatermarkEdit::Remove { .. },
+                    ..
+                }
+        } | Step::EditLayerFolder {
+            edit: formo_api::LayerFolderEdit::Remove { .. }
+        } | Step::EditSection {
+            edit: formo_api::SectionEdit::Remove { .. }
+        } | Step::EditDimension {
+            edit: formo_api::DimensionEdit::Remove { .. }
+        } | Step::EditLeader {
+            edit: formo_api::LeaderEdit::Remove { .. } | formo_api::LeaderEdit::RemoveMany { .. }
+        } | Step::SetMaterialTexture { image: None, .. }
+            | Step::UngroupReferenceImage { .. }
+            | Step::ExplodeReferenceImage { .. }
+            | Step::RemoveReferenceImage { .. }
+            | Step::ExplodeReferenceImages { .. }
+            | Step::RemoveReferenceImages { .. }
+            | Step::Terrain {
+                edit: formo_api::TerrainEdit::RemoveProfile { .. }
+                    | formo_api::TerrainEdit::RemovePath { .. }
+            }
+            | Step::SolidText {
+                replace: Some(_),
+                ..
+            }
+            | Step::SolidTools { .. }
+            | Step::RemoveLin { .. }
+            | Step::RemoveLayer { .. }
+            | Step::RemoveGuides { .. }
+            | Step::RemoveObjects { .. }
+    )
+}
+
 fn dispatch_with<H: Host>(
     host: &mut H,
     access: Access,
@@ -1118,15 +1165,12 @@ fn dispatch_with<H: Host>(
 ) -> Result<Reply> {
     use Action::*;
     control.check()?;
+    let direct_workbench = source == &WORKBENCH_SOURCE;
+    let resource_step = direct_workbench && access.resources && request.steps.len() == 1;
     let importing_layers = request.steps.iter().any(|s| matches!(s, Step::ImportLayerTemplate { .. }));
     let project_size = request.steps.iter().any(|s| matches!(s, Step::SetProjectBrick { .. }));
     if (importing_layers || project_size)
-        && (request.steps.len() != 1
-            || source.entry != EventEntry::Workbench
-            || source.plugin_command.is_some()
-            || !matches!(mode, GestureMode::Normal)
-            || !access.resources
-            || request.base.is_none())
+        && (!resource_step || request.base.is_none() || !matches!(mode, GestureMode::Normal))
     {
         return fail("permission", if project_size {
             "Set a project brick size in one step at the project root."
@@ -1135,11 +1179,7 @@ fn dispatch_with<H: Host>(
         });
     }
     if request.steps.iter().any(|s| matches!(s, Step::SetLayerPrint { .. }))
-        && (request.steps.len() != 1
-            || source.entry != EventEntry::Workbench
-            || source.plugin_command.is_some()
-            || !access.resources
-            || request.base.is_none())
+        && (!resource_step || request.base.is_none())
     {
         return fail("permission", "Set layer printing in one step in the current workbench document.");
     }
@@ -1155,16 +1195,12 @@ fn dispatch_with<H: Host>(
         | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
         | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
     ))
-        && (request.steps.len() != 1 || source.entry != EventEntry::Workbench
-            || source.plugin_command.is_some() || !access.resources || request.base.is_none())
+        && (!resource_step || request.base.is_none())
     {
         return fail("permission", "Edit reference images in one step in the current workbench document.");
     }
     if request.steps.iter().any(|s| matches!(s, Step::EditLayerFolder { .. }))
-        && (request.steps.len() != 1
-            || source.entry != EventEntry::Workbench
-            || source.plugin_command.is_some()
-            || !access.resources)
+        && !resource_step
     {
         return fail("permission", "Edit layer folders in one workbench step.");
     }
@@ -1206,18 +1242,13 @@ fn dispatch_with<H: Host>(
         }
     }
     let importing = matches!(mode, GestureMode::Paste { resources: Some(_), .. });
-    if importing && (source.entry != EventEntry::Workbench || source.plugin_command.is_some()
-        || !access.write || !steps.is_empty() || action != Apply)
-    {
+    if importing && (!direct_workbench || !access.write || !steps.is_empty() || action != Apply) {
         return fail("permission", "Import model resources in a native workbench placement.");
     }
     // Drawing rows are staged alongside the optional geometry steps. As with
     // EditDimension and EditLeader, history must retain the resource grant.
     let drawing_layer = matches!(mode, GestureMode::DrawingLayer(_) | GestureMode::ReferenceLayer(..));
-    if drawing_layer
-        && (source.entry != EventEntry::Workbench || source.plugin_command.is_some()
-            || action != Apply || access != Access::OWNER)
-    {
+    if drawing_layer && (!direct_workbench || action != Apply || access != Access::OWNER) {
         return fail("permission", "Assign drawing layers in the native workbench.");
     }
     let writes_resources =
@@ -1234,8 +1265,7 @@ fn dispatch_with<H: Host>(
     // as the original command, before accepting a preview or publishing it.
     let removing_layer = steps.iter().any(|s| matches!(s, Step::RemoveLayer { .. }));
     if (removing_layer || action == Redo && host.redo_removes_layer())
-        && (source.entry != EventEntry::Workbench
-            || source.plugin_command.is_some()
+        && (!direct_workbench
             || !matches!(mode, GestureMode::Normal)
             || removing_layer && steps.len() != 1
             || base.is_none()
@@ -1333,13 +1363,12 @@ fn dispatch_with<H: Host>(
     }
     if (component_from_parts || unique_member)
         && ((!member_batch && steps.len() != 1)
-            || source.entry != EventEntry::Workbench
+            || !direct_workbench
             || (member_component || unique_member)
                 && (!H::RIGID_PLACEMENTS
                     || !matches!(mode, GestureMode::Normal | GestureMode::UniqueMembers)
                     || base.is_none()
-                    || !access.write)
-            || source.plugin_command.is_some())
+                    || !access.write))
     {
         return fail(
             "permission",
@@ -1378,8 +1407,7 @@ fn dispatch_with<H: Host>(
             }));
         // A component must own the exact copied rows before detaching them.
         // No intervening edits, alternate aliases, or unrelated sources.
-        component_from_parts = source.entry == EventEntry::Workbench
-            && source.plugin_command.is_none()
+        component_from_parts = direct_workbench
             && matches!(steps.as_slice(),[
                 Step::CopyElements{target:Owner::Id{id},expected:Some(h),elements,alias:Some(alias)},
                 Step::Rename{target:Owner::Ref{alias:renamed},..},
@@ -1413,8 +1441,7 @@ fn dispatch_with<H: Host>(
         } = step
         {
             if (steps.len() != 1 && !samples_only)
-                || source.entry != EventEntry::Workbench
-                || source.plugin_command.is_some()
+                || !direct_workbench
                 || expected.is_none()
                 || !access.resources
                 || host.textures().and_then(|t| t.get(material)).is_none()
@@ -1430,8 +1457,7 @@ fn dispatch_with<H: Host>(
         .iter()
         .any(|s| matches!(s, Step::SetMaterialTexture { .. }))
     {
-        if source.entry != EventEntry::Workbench
-            || source.plugin_command.is_some()
+        if !direct_workbench
             || steps
                 .iter()
                 .filter(|s| matches!(s, Step::SetMaterialTexture { .. }))
@@ -1460,11 +1486,10 @@ fn dispatch_with<H: Host>(
             );
         }
     }
-    if steps.iter().any(|s| matches!(s, Step::EditLeader { .. } | Step::EditDimension { .. }))
-        && (source.entry != EventEntry::Workbench
-            || source.plugin_command.is_some()
-            || steps.len() > MAX_STEPS
-            || !leaders::selection_batch(host, &steps))
+    if steps
+        .iter()
+        .any(|s| matches!(s, Step::EditLeader { .. } | Step::EditDimension { .. }))
+        && (!direct_workbench || steps.len() > MAX_STEPS || !leaders::selection_batch(host, &steps))
     {
         return fail(
             "permission",
@@ -1479,9 +1504,7 @@ fn dispatch_with<H: Host>(
                 | Step::SolidText { .. }
                 | Step::Terrain { .. }
         )
-    }) && (steps.len() != 1
-        || source.entry != EventEntry::Workbench
-        || source.plugin_command.is_some())
+    }) && (steps.len() != 1 || !direct_workbench)
     {
         return fail(
             "permission",
@@ -1505,7 +1528,7 @@ fn dispatch_with<H: Host>(
                 if flag==hidden && handle.path.split_last().is_some_and(|(id,parent)| parent==path && !ids.contains(id)))),
             _=>false
         };
-        if !allowed || source.entry != EventEntry::Workbench || source.plugin_command.is_some() {
+        if !allowed || !direct_workbench {
             return fail(
                 "permission",
                 "Use the workbench visibility command in one scope.",
@@ -1513,57 +1536,25 @@ fn dispatch_with<H: Host>(
         }
     }
     if steps.iter().any(|s| matches!(s, Step::ReparentObjects { .. }))
-        && (source.entry != EventEntry::Workbench || source.plugin_command.is_some() || steps.len() != 1)
+        && (!direct_workbench || steps.len() != 1)
     {
         return fail("permission", "Move objects in a separate workbench transaction.");
     }
     let child_removal = matches!(mode, GestureMode::ConfirmedChildren(_));
     let removing = child_removal
-        || steps.iter().any(|s| {
-            matches!(
-                s,
-                Step::EditScene {
-                    edit: formo_api::SceneEdit::Remove { .. }
-                        | formo_api::SceneEdit::RemoveFolder { .. }
-                        | formo_api::SceneEdit::Watermarks {
-                            edit: formo_api::WatermarkEdit::Remove { .. },
+        || steps.iter().any(|step| {
+            is_standalone_removal(step)
+                || matches!(
+                    step,
+                    Step::RemoveSelectedRoots { .. }
+                        | Step::EditTopology {
+                            edit: EraseElements {
+                                keep_shared: false,
+                                ..
+                            },
                             ..
                         }
-                } | Step::EditLayerFolder {
-                    edit: formo_api::LayerFolderEdit::Remove { .. }
-                } | Step::EditSection {
-                    edit: formo_api::SectionEdit::Remove { .. }
-                } | Step::EditDimension {
-                    edit: formo_api::DimensionEdit::Remove { .. }
-                } | Step::EditLeader {
-                    edit: formo_api::LeaderEdit::Remove { .. }
-                        | formo_api::LeaderEdit::RemoveMany { .. }
-                } | Step::SetMaterialTexture { image: None, .. }
-                    | Step::UngroupReferenceImage { .. }
-                    | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
-                    | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
-                    | Step::Terrain {
-                        edit: formo_api::TerrainEdit::RemoveProfile { .. }
-                            | formo_api::TerrainEdit::RemovePath { .. }
-                    }
-                    | Step::SolidText {
-                        replace: Some(_),
-                        ..
-                    }
-                    | Step::SolidTools { .. }
-                    | Step::RemoveLin { .. }
-                    | Step::RemoveLayer { .. }
-                    | Step::RemoveGuides { .. }
-                    | Step::RemoveObjects { .. }
-                    | Step::RemoveSelectedRoots { .. }
-                    | Step::EditTopology {
-                        edit: EraseElements {
-                            keep_shared: false,
-                            ..
-                        },
-                        ..
-                    }
-            )
+                )
         });
     if (removing && source.plugin_command.is_some())
         || (write && !access.remove && (removing || action == Redo && host.redo_removes()))
@@ -1588,8 +1579,7 @@ fn dispatch_with<H: Host>(
     // Only a native gesture stages all released meshes for one joint weld.
     // Explicit batches and plugin recipes still require standalone regrouping.
     let multi_ungroup = matches!(mode, GestureMode::Regroup)
-        && source.entry == EventEntry::Workbench
-        && source.plugin_command.is_none()
+        && direct_workbench
         && action == Apply
         && operation_id.is_none()
         && base.is_some()
@@ -1609,8 +1599,7 @@ fn dispatch_with<H: Host>(
     // Never combine root deletions, guide rows or separate definitions
     // with a nested edit. The occurrence handles are rechecked in Batch.
     let scoped_removal = removing
-        && source.entry == EventEntry::Workbench
-        && source.plugin_command.is_none()
+        && direct_workbench
         && steps.len() <= formo_api::MAX_REMOVALS
         && match steps.as_slice() {
             [] if child_removal => true,
@@ -1651,42 +1640,7 @@ fn dispatch_with<H: Host>(
         };
     if removing
         && !scoped_removal
-        && !matches!(
-            steps.as_slice(),
-            [Step::EditScene {
-                edit: formo_api::SceneEdit::Remove { .. }
-                    | formo_api::SceneEdit::RemoveFolder { .. }
-                    | formo_api::SceneEdit::Watermarks {
-                        edit: formo_api::WatermarkEdit::Remove { .. },
-                        ..
-                    }
-            } | Step::EditLayerFolder {
-                edit: formo_api::LayerFolderEdit::Remove { .. }
-            } | Step::EditSection {
-                edit: formo_api::SectionEdit::Remove { .. }
-            } | Step::EditDimension {
-                edit: formo_api::DimensionEdit::Remove { .. }
-            } | Step::EditLeader {
-                edit: formo_api::LeaderEdit::Remove { .. }
-                    | formo_api::LeaderEdit::RemoveMany { .. }
-            } | Step::SetMaterialTexture { image: None, .. }
-                | Step::UngroupReferenceImage { .. }
-                | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
-                | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
-                | Step::Terrain {
-                    edit: formo_api::TerrainEdit::RemoveProfile { .. }
-                        | formo_api::TerrainEdit::RemovePath { .. }
-                }
-                | Step::SolidText {
-                    replace: Some(_),
-                    ..
-                }
-                | Step::SolidTools { .. }
-                | Step::RemoveObjects { .. }
-                | Step::RemoveLin { .. }
-                | Step::RemoveLayer { .. }
-                | Step::RemoveGuides { .. }]
-        )
+        && !matches!(steps.as_slice(), [step] if is_standalone_removal(step))
     {
         // One confirmed editor selection can also include original guide
         // rows. No ordinary recipe, plugin, or unrelated edit may join it.
@@ -1702,9 +1656,7 @@ fn dispatch_with<H: Host>(
         };
         let (geometry, guides) = match selection {
             [geometry @ .., Step::RemoveGuides { indices }]
-                if source.entry == EventEntry::Workbench
-                    && source.plugin_command.is_none()
-                    && !indices.is_empty() =>
+                if direct_workbench && !indices.is_empty() =>
             {
                 (geometry, indices.len())
             }

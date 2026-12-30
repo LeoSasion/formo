@@ -5,10 +5,8 @@
 mod motion;
 
 use super::{fail, Document, Result};
-use crate::model::{dispatch_with, Access, GestureMode, RequestControl};
-use formo_api::{
-    Action, Changes, EventEntry, EventOrigin, EventSource, Failure, Reply, Request, Step, Unit,
-};
+use crate::model::{Access, GestureMode, RequestControl};
+use formo_api::{Action, Changes, Failure, Reply, Request, Step, Unit};
 
 #[derive(Clone, Debug)]
 pub enum ProfileValue {
@@ -1303,16 +1301,10 @@ impl Document {
             } else {
                 GestureMode::Redraw(&previous)
             };
-            dispatch_with(
-                doc,
+            doc.dispatch_workbench(
                 Access::OWNER,
                 request,
-                EventOrigin::Model,
                 &RequestControl::default(),
-                &EventSource {
-                    entry: EventEntry::Workbench,
-                    plugin_command: None,
-                },
                 mode,
                 |doc, patch, results| {
                     // The redraw already reuses the root. Keep its single surface's

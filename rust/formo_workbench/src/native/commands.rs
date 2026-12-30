@@ -12,6 +12,16 @@ use serde_json::Value;
 type Point = [f64; 3];
 const PRECISION: &str = "此位置无法保证 0.1 毫米精度。请使用较近的局部原点。";
 
+/// A single edit in metres at the observed revision. The caller supplies
+/// the session, edit scope and grants separately when dispatching it.
+pub(crate) fn single_step(base: String, step: Step) -> Request {
+    Request {
+        base: Some(base),
+        steps: vec![step],
+        ..Request::new(Action::Apply)
+    }
+}
+
 fn read<T: DeserializeOwned>(body: &Value, field: &str) -> Result<T, String> {
     T::deserialize(&body[field]).map_err(|_| format!("无效的建模参数 · {field}"))
 }
@@ -412,15 +422,13 @@ pub(super) fn cut_request(
             "boundary" => "请捕捉同一可见面或连续共面区域的两条外边。".to_owned(),
             _ => super::failure(error),
         })?;
-    let mut request = Request::new(Action::Apply);
-    request.base = Some(base);
-    request.steps.push(Step::EditTopology {
+    let step = Step::EditTopology {
         target: Target::Id { id },
         expected: Some(handle),
         scope: None,
         edit,
-    });
-    Ok(request)
+    };
+    Ok(single_step(base, step))
 }
 
 fn visibility_steps(

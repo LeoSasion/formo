@@ -5,7 +5,7 @@ use super::{fail, Creation, Document, Host, Result};
 use crate::model::{
     batch::Batch, hierarchy, textures::Tile, Access, ClipPlacements, GestureMode, RequestControl,
 };
-use formo_api::{Action, Element, EventEntry, EventOrigin, EventSource, Reply, Request, Unit};
+use formo_api::{Action, Element, Reply, Request, Unit};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 /// A validated, private source for a library card. Decoding and building its
@@ -1490,26 +1490,21 @@ impl Document {
         } else {
             plan.mode()
         };
-        let reply = crate::model::dispatch_with(
-            self,
-            Access::OWNER,
-            request,
-            EventOrigin::Model,
-            &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
-            mode,
-            |doc, patch, results| {
-                if family.is_some() {
-                    Ok(false)
-                } else {
-                    doc.join_paste(patch, results)
-                }
-            },
-        )
-        .unwrap_or_else(|error| self.ctx.reply().failed(error));
+        let reply = self
+            .dispatch_workbench(
+                Access::OWNER,
+                request,
+                &RequestControl::default(),
+                mode,
+                |doc, patch, results| {
+                    if family.is_some() {
+                        Ok(false)
+                    } else {
+                        doc.join_paste(patch, results)
+                    }
+                },
+            )
+            .unwrap_or_else(|error| self.ctx.reply().failed(error));
         if !reply.events.is_empty() {
             self.remember_copies(series);
         }

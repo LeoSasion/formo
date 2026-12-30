@@ -125,6 +125,31 @@ fn review_leader_keep_only_first_commit_when_next_preedit_is_cancelled() {
 }
 
 #[test]
+fn scene_visibility_follows_layer_names_and_native_history() {
+    let mut app = InputTest::drawing(json!([])).app;
+    let projects = app.native.take().unwrap();
+    let session = app.session.clone().unwrap();
+    let mut recall = |layers: &[(&str, bool)], native: bool| {
+        app.native = native.then(|| projects.clone());
+        let mut snapshot = projects.run(Job::Refresh(session.clone())).unwrap();
+        for &(name, visible) in layers {
+            let mut layer = snapshot.layers[0].clone();
+            layer.name = name.into();
+            layer.visible = visible;
+            snapshot.layers.push(layer);
+        }
+        let old = app.document_edits.current.local;
+        app.apply_snapshot(snapshot, Update::SceneShown, None);
+        app.document_edits.current.local - old
+    };
+    assert_eq!(recall(&[("A", true), ("B", false)], false), 0);
+    assert_eq!(recall(&[("B", false), ("A", true)], false), 0);
+    assert_eq!(recall(&[("A", true), ("C", true)], false), 0);
+    assert_eq!(recall(&[("C", false), ("A", true)], false), 1);
+    assert_eq!(recall(&[("C", true), ("A", true)], true), 0);
+}
+
+#[test]
 fn review_layer_folder_cancelled_preedit_is_not_saved() {
     let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[4,4]}]));
     t.app.chinese = false;

@@ -2060,11 +2060,16 @@ impl Workbench {
             self.reset_materials();
         }
         self.reset_animation_media();
-        let visibility_changed = snapshot.layers.iter().any(|layer| {
-            self.layers
+        // Only a service scene recall needs to detect changes outside native history.
+        let service_scene = matches!(update, Update::SceneShown) && !self.is_native();
+        let visibility_changed = service_scene && {
+            let before: std::collections::HashSet<_> =
+                self.layers.iter().map(|l| (&l.name, l.visible)).collect();
+            snapshot
+                .layers
                 .iter()
-                .any(|old| old.name == layer.name && old.visible != layer.visible)
-        });
+                .any(|l| before.contains(&(&l.name, !l.visible)))
+        };
         // Native rename keeps the layer's slot. Track it through undo and redo
         // without rebinding rows during project switches or layer additions.
         if native_edit && !replaced && self.layers.len() == snapshot.layers.len() {
@@ -2396,7 +2401,7 @@ impl Workbench {
         }
         match update {
             Update::SceneShown => {
-                if !self.is_native()
+                if service_scene
                     && !self.viewport.locked
                     && let Some(pose) = self
                         .views
@@ -2406,7 +2411,7 @@ impl Workbench {
                 {
                     self.viewport.apply_pose(&pose);
                 }
-                if !self.is_native()
+                if service_scene
                     && (visibility_changed
                         || cuts_changed
                         || appearance_changed
@@ -3438,11 +3443,31 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn layer_owner(&self, id: &str) -> Option<&api::Object> {
-        let rows = self.layer_owner_rows.get_or_init(|| {
+    fn owner_rows(&self) -> &std::collections::HashMap<String, usize> {
+        self.layer_owner_rows.get_or_init(|| {
             self.objects.iter().enumerate().map(|(i, o)| (o.id.clone(), i)).collect()
-        });
-        self.objects.get(*rows.get(id)?).filter(|o| o.id == id)
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn layer_owner(&self, id: &str) -> Option<&api::Object> {
+        self.objects.get(*self.owner_rows().get(id)?).filter(|o| o.id == id)
+    }
+
+    fn selection_objects<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Object> {
+        let rows = self.objects.as_slice();
+        // Preserve ordered matches for service data and duplicate IDs. A
+        // single pick alone should not allocate an index for the whole scene.
+        #[cfg(not(target_arch = "wasm32"))]
+        let rows = if self.is_native()
+            && self.selected.len() + self.hidden_selection.len() > 1
+            && self.owner_rows().len() == rows.len()
+        {
+            self.layer_owner(id).map_or(&[][..], std::slice::from_ref)
+        } else {
+            rows
+        };
+        rows.iter().filter(move |o| o.id == id)
     }
 
     fn layer_usage_unavailable(&self) -> bool {

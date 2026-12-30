@@ -1,6 +1,6 @@
 use std::sync::mpsc;
 
-use eframe::egui::{self, Align, Align2, Context, FontId, RichText, Ui, Vec2};
+use eframe::egui::{self, Align2, Context, FontId, RichText, Ui, Vec2};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -499,150 +499,127 @@ impl Workbench {
         let awaiting = self.solid_tools.checking;
         let (en, zh) = mode.label();
         let selected = self.t(en, zh);
-        egui::TopBottomPanel::bottom("solid_tools_footer")
-            .frame(
-                egui::Frame::new()
-                    .fill(chrome::colors(ui).panel)
-                    .inner_margin(super::inspector::panel_margin(ui, 16)),
-            )
-            .show_inside(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let label = if active || awaiting {
-                        self.t("Cancel pick", "取消拾取")
-                    } else {
-                        self.t("Close", "关闭")
-                    };
-                    if ui
-                        .add_enabled(
-                            !self.busy,
-                            chrome::dialog_secondary(label).min_size(Vec2::new(82.0, 36.0)),
-                        )
-                        .clicked()
-                    {
-                        self.cancel_solid_tools();
+        super::inspector::settings_footer(ui, "solid_tools_footer", |ui| {
+            let label = if active || awaiting {
+                self.t("Cancel pick", "取消拾取")
+            } else {
+                self.t("Close", "关闭")
+            };
+            if ui
+                .add_enabled(
+                    !self.busy,
+                    chrome::dialog_secondary(label).min_size(Vec2::new(82.0, 36.0)),
+                )
+                .clicked()
+            {
+                self.cancel_solid_tools();
+            }
+        });
+        super::inspector::settings_body(ui, "solid_tools_controls", |ui| {
+            ui.spacing_mut().item_spacing.y = 7.0;
+            let colors = chrome::colors(ui);
+            ui.label(RichText::new(self.t("Solid tools", "实体工具")).font(chrome::medium(19.0)));
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.t("Operation", "运算")).font(chrome::medium(16.0)));
+                ui.colored_label(colors.muted, selected);
+            });
+            let width = (ui.available_width() - 8.0) / 2.0;
+            for row in Operation::ALL.chunks_exact(2) {
+                ui.horizontal(|ui| {
+                    if self.busy {
+                        ui.disable();
+                    }
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for &operation in row {
+                        let (en, zh) = operation.label();
+                        let label = self.t(en, zh);
+                        let (area, response) =
+                            ui.allocate_exact_size(Vec2::new(width, 40.0), egui::Sense::click());
+                        let enabled = !self.busy;
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                enabled,
+                                operation == mode,
+                                label,
+                            )
+                        });
+                        ui.painter().add(chrome::horizontal_control_background(
+                            &response,
+                            area,
+                            operation == mode,
+                        ));
+                        if let Some(icon) = self.icons.image(operation.icon(), 20.0) {
+                            icon.paint_at(
+                                ui,
+                                egui::Rect::from_center_size(
+                                    area.left_center() + Vec2::X * 18.0,
+                                    Vec2::splat(20.0),
+                                ),
+                            );
+                        }
+                        ui.painter().text(
+                            area.left_center() + Vec2::X * 36.0,
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(14.0),
+                            colors.ink,
+                        );
+                        if enabled && response.clicked() && operation != mode {
+                            self.open_solid_tools(ui.ctx(), operation, false);
+                        }
                     }
                 });
-            });
-        egui::ScrollArea::vertical()
-            .id_salt("solid_tools_controls")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(super::inspector::panel_margin(ui, 20))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 7.0;
-                        let colors = chrome::colors(ui);
-                        ui.label(
-                            RichText::new(self.t("Solid tools", "实体工具"))
-                                .font(chrome::medium(19.0)),
-                        );
-                        ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(self.t("Operation", "运算"))
-                                    .font(chrome::medium(16.0)),
-                            );
-                            ui.colored_label(colors.muted, selected);
-                        });
-                        let width = (ui.available_width() - 8.0) / 2.0;
-                        for row in Operation::ALL.chunks_exact(2) {
-                            ui.horizontal(|ui| {
-                                if self.busy {
-                                    ui.disable();
-                                }
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                for &operation in row {
-                                    let (en, zh) = operation.label();
-                                    let label = self.t(en, zh);
-                                    let (area, response) = ui.allocate_exact_size(
-                                        Vec2::new(width, 40.0),
-                                        egui::Sense::click(),
-                                    );
-                                    let enabled = !self.busy;
-                                    response.widget_info(|| {
-                                        egui::WidgetInfo::selected(
-                                            egui::WidgetType::Button,
-                                            enabled,
-                                            operation == mode,
-                                            label,
-                                        )
-                                    });
-                                    ui.painter().add(chrome::horizontal_control_background(&response, area, operation == mode));
-                                    if let Some(icon) = self.icons.image(operation.icon(), 20.0) {
-                                        icon.paint_at(
-                                            ui,
-                                            egui::Rect::from_center_size(
-                                                area.left_center() + Vec2::X * 18.0,
-                                                Vec2::splat(20.0),
-                                            ),
-                                        );
-                                    }
-                                    ui.painter().text(
-                                        area.left_center() + Vec2::X * 36.0,
-                                        Align2::LEFT_CENTER,
-                                        label,
-                                        FontId::proportional(14.0),
-                                        colors.ink,
-                                    );
-                                    if enabled && response.clicked() && operation != mode {
-                                        self.open_solid_tools(ui.ctx(), operation, false);
-                                    }
-                                }
-                            });
-                        }
-                        ui.add_space(9.0);
-                        ui.separator();
-                        ui.label(
-                            RichText::new(self.t("Pick order", "拾取顺序"))
-                                .font(chrome::medium(16.0)),
-                        );
-                        let labels = if mode.ordered() {
-                            [self.t("Cutter", "切割体"), self.t("Target", "目标实体")]
-                        } else {
-                            [
-                                self.t("First solid", "第一个实体"),
-                                self.t("Second solid", "第二个实体"),
-                            ]
-                        };
-                        for (index, label) in labels.into_iter().enumerate() {
-                            let (_, area) =
-                                ui.allocate_space(Vec2::new(ui.available_width(), 34.0));
-                            let next = usize::from(active);
-                            if index == next {
-                                chrome::accent(ui.painter(), area);
-                            }
-                            let status = if index < next {
-                                self.t("Selected", "已选")
-                            } else if index == next && awaiting {
-                                self.t("Checking…", "检查中…")
-                            } else if index == next {
-                                self.t("Awaiting pick", "待拾取")
-                            } else {
-                                ""
-                            };
-                            ui.painter().text(
-                                area.left_center() + Vec2::X * 10.0,
-                                Align2::LEFT_CENTER,
-                                format!("{}   {label}", index + 1),
-                                FontId::proportional(15.0),
-                                colors.ink,
-                            );
-                            ui.painter().text(
-                                area.right_center() - Vec2::X * 9.0,
-                                Align2::RIGHT_CENTER,
-                                status,
-                                FontId::proportional(13.0),
-                                colors.muted,
-                            );
-                        }
-                        ui.add_space(10.0);
-                        if let Some(error) = &self.error {
-                            ui.colored_label(ui.visuals().error_fg_color, error);
-                        } else if let Some(hint) = self.solid_hint() {
-                            ui.colored_label(colors.muted, hint);
-                        }
-                    });
-            });
+            }
+            ui.add_space(9.0);
+            ui.separator();
+            ui.label(RichText::new(self.t("Pick order", "拾取顺序")).font(chrome::medium(16.0)));
+            let labels = if mode.ordered() {
+                [self.t("Cutter", "切割体"), self.t("Target", "目标实体")]
+            } else {
+                [
+                    self.t("First solid", "第一个实体"),
+                    self.t("Second solid", "第二个实体"),
+                ]
+            };
+            for (index, label) in labels.into_iter().enumerate() {
+                let (_, area) = ui.allocate_space(Vec2::new(ui.available_width(), 34.0));
+                let next = usize::from(active);
+                if index == next {
+                    chrome::accent(ui.painter(), area);
+                }
+                let status = if index < next {
+                    self.t("Selected", "已选")
+                } else if index == next && awaiting {
+                    self.t("Checking…", "检查中…")
+                } else if index == next {
+                    self.t("Awaiting pick", "待拾取")
+                } else {
+                    ""
+                };
+                ui.painter().text(
+                    area.left_center() + Vec2::X * 10.0,
+                    Align2::LEFT_CENTER,
+                    format!("{}   {label}", index + 1),
+                    FontId::proportional(15.0),
+                    colors.ink,
+                );
+                ui.painter().text(
+                    area.right_center() - Vec2::X * 9.0,
+                    Align2::RIGHT_CENTER,
+                    status,
+                    FontId::proportional(13.0),
+                    colors.muted,
+                );
+            }
+            ui.add_space(10.0);
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            } else if let Some(hint) = self.solid_hint() {
+                ui.colored_label(colors.muted, hint);
+            }
+        });
     }
 }
 

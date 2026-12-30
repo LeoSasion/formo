@@ -89,6 +89,9 @@ mod roof_task;
 mod appearance;
 #[path = "desktop_replay_ui_states.rs"]
 mod ui_states;
+#[path = "desktop_replay_suites.rs"]
+mod suites;
+use suites::Suites;
 #[path = "desktop_replay_room.rs"]
 mod room;
 #[path = "desktop_replay_rotation.rs"]
@@ -104,7 +107,7 @@ use formo_core::model::{Document, display::DrawingCache};
 use serde_json::{Value, json};
 use std::{
     io::{Error, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -123,387 +126,6 @@ fn key(raw: &mut RawInput, key: Key, modifiers: Modifiers) {
             repeat: false,
             modifiers,
         });
-    }
-}
-
-// Each suite opens its own blank project and must leave the seed project intact.
-// The default is still the full run. A misspelt selector must never report PASS.
-#[derive(Clone)]
-struct Suites(Vec<String>);
-
-impl Suites {
-    fn requested() -> Result<Self, Error> {
-        let Some(raw) = std::env::var_os("FORMO_QA_SUITES") else {
-            return Ok(Self(Vec::new()));
-        };
-        let names: Vec<_> = raw
-            .to_string_lossy()
-            .split(',')
-            .map(|v| v.trim().to_owned())
-            .collect();
-        if names.iter().any(|name| {
-            !matches!(
-                name.as_str(),
-                "clipboard"
-                    | "clipboard-linked-wrapper"
-                    | "clipboard-root-paste"
-                    | "clipboard-member-rotation"
-                    | "clipboard-child-wrap"
-                    | "scenes"
-                    | "qt-scenes"
-                    | "group-display"
-                    | "save-history"
-                    | "document-units"
-                    | "dimension-style"
-                    | "dimension-pull"
-                    | "crossing"
-                    | "line-inference"
-                    | "line-lock"
-                    | "line-points"
-                    | "line-align"
-                    | "move-axes"
-                    | "tape-axes"
-                    | "shape-axes"
-                    | "profile-values"
-                    | "drawing-values"
-                    | "value-readout"
-                    | "pull-values"
-                    | "arc-values"
-                    | "arc-tangent"
-                    | "arc-wire"
-                    | "arc-partition"
-                    | "arc-fillet"
-                    | "arc-enlarge"
-                    | "arc-series"
-                    | "arc-pull"
-                    | "arc-copy"
-                    | "arc-edit"
-                    | "arc-scope"
-                    | "arc-scope-pull"
-                    | "arc-bridge"
-                    | "arc-scope-draw"
-                    | "arc-scope-fillet"
-                    | "arc-contact"
-                    | "arc-legacy"
-                    | "arc-junction"
-                    | "arc-boundary"
-                    | "arc-holes"
-                    | "arc-terrace"
-                    | "arc-scope-terrace"
-                    | "arc-across"
-                    | "arc-across-edit"
-                    | "arc-across-copy"
-                    | "follow-arc"
-                    | "revolve"
-                    | "sphere"
-                    | "torus"
-                    | "equator"
-                    | "crossed-circles"
-                    | "wire-sphere"
-                    | "circle-parts"
-                    | "circle-rejoin"
-                    | "circle-pull"
-                    | "angled-sphere"
-                    | "follow-panel"
-                    | "follow-bend"
-                    | "mixed-preview"
-                    | "guide-array"
-                    | "weld-selection"
-                    | "weld-bridge"
-                    | "weld-reverse"
-                    | "weld-scope"
-                    | "weld-family"
-                    | "weld-paste"
-                    | "move-base"
-                    | "move-coordinates"
-                    | "motion-coordinates"
-                    | "move-turn"
-                    | "child-turn"
-                    | "direct-turn"
-                    | "family-turn"
-                    | "zoom-lens"
-                    | "focus-return"
-                    | "pointer-return"
-                    | "fold-move"
-                    | "fold-box"
-                    | "fold-turn"
-                    | "turn-flat"
-                    | "sequence"
-                    | "section-motion"
-                    | "box-motion"
-                    | "section-menu"
-                    | "section-style"
-                    | "section-defaults"
-                    | "box-switch"
-                    | "joined-line-values"
-                    | "division-values"
-                    | "trace-soft"
-                    | "family-division"
-                    | "line-continue"
-                    | "scale-values"
-                    | "layer-hatch"
-                    | "brick-size"
-                    | "wall-brick"
-                    | "brick-joints"
-                    | "brick-bonds"
-                    | "brick-english"
-                    | "brick-mixed"
-                    | "copy-values"
-                    | "motion-values"
-                    | "child-values"
-                    | "multi-values"
-                    | "aid-values"
-                    | "annotation-values"
-                    | "leader-ime"
-                    | "solid-text"
-                    | "terrain-brush"
-                    | "site-trace"
-                    | "terrain-contour"
-                    | "terrain-build"
-                    | "paint-sample"
-                    | "texture-pins"
-                    | "reference-image"
-                    | "solid-mixed"
-                    | "reference-opacity"
-                    | "reference-move"
-                    | "reference-size"
-                    | "reference-turn"
-                    | "reference-scale"
-                    | "reference-lock"
-                    | "reference-explode"
-                    | "reference-remove"
-                    | "reference-group"
-                    | "reference-multi"
-                    | "reference-review"
-                    | "face-me"
-                    | "scale-figure"
-                    | "model-insert"
-                    | "model-file"
-                    | "model-legacy"
-                    | "model-legacy-paint"
-                    | "model-picture"
-                    | "pane-fit"
-                    | "brick-honeycomb"
-                    | "brick-block"
-                    | "brick-aac"
-                    | "brick-hollow"
-                    | "brick-perforated"
-                    | "brick-precast"
-                    | "hinge"
-                    | "hinge-continue"
-                    | "guide-weld"
-                    | "guide-scale"
-                    | "nested-review"
-                    | "mixed-review"
-                    | "weld-group"
-                    | "aid-weld"
-                    | "oblique-child"
-                    | "transfer-child"
-                    | "transfer-curves"
-                    | "transfer-twin"
-                    | "cut-curves"
-                    | "wrap-curves"
-                    | "loose-rims"
-                    | "owner-rims"
-                    | "nested-rims"
-                    | "mixed-rims"
-                    | "earlier-rims"
-                    | "near-panel"
-                    | "front-wire"
-                    | "tree-move"
-                    | "tree-visibility"
-                    | "box-extend"
-                    | "tree-keys"
-                    | "tree-range"
-                    | "tree-filter"
-                    | "tree-order"
-                    | "tree-branch"
-                    | "tree-lock"
-                    | "tree-isolate"
-                    | "tree-flags"
-                    | "tree-heading"
-                    | "tree-drop"
-                    | "tree-instances"
-                    | "tree-paint"
-                    | "tree-layer"
-                    | "tree-child"
-                    | "library"
-                    | "library-insert"
-                    | "library-unique"
-                    | "library-hidden"
-                    | "library-replace"
-                    | "library-kept"
-                    | "library-rims"
-                    | "library-nested"
-                    | "library-replace-selection"
-                    | "mixed-unique"
-                    | "group-undo-move"
-                    | "group-explode-selection"
-                    | "component-undo-selection"
-                    | "delete-undo-face"
-                    | "delete-undo-edge"
-                    | "weld-history"
-                    | "guide-history-array"
-                    | "guide-history-weld"
-                    | "guide-history-delete"
-                    | "guide-group-history"
-                    | "guide-component-history"
-                    | "guide-clipboard-copy"
-                    | "guide-clipboard-cut"
-                    | "annotation-clipboard-copy"
-                    | "annotation-clipboard-cut"
-                    | "annotation-group-history"
-                    | "annotation-component-history"
-                    | "annotation-move-copy"
-                    | "annotation-move-array"
-                    | "annotation-rotate-copy"
-                    | "annotation-rotate-array"
-                    | "annotation-explode-history"
-                    | "annotation-explode-separated"
-                    | "annotation-unique-history"
-                    | "annotation-unique-vertex"
-                    | "mixed-replace"
-                    | "selection-layer"
-                    | "mixed-layer"
-                    | "reference-layer"
-                    | "section-layer"
-                    | "layer-membership"
-                    | "member-layer"
-                    | "qt-sections"
-                    | "layer-folders"
-                    | "layer-filter"
-                    | "layer-print"
-                    | "layer-template"
-                    | "layer-new-hidden"
-                    | "layer-merge"
-                    | "layer-bricks"
-                    | "layer-brick-project"
-                    | "layer-opacity"
-                    | "layer-pens"
-                    | "layer-legend"
-                    | "group-delete-history"
-                    | "instance-cut-history"
-                    | "child-copy-history"
-                    | "child-turn-history"
-                    | "child-mixed-history"
-                    | "terrain-explode"
-                    | "solid-explode"
-                    | "solid-copy"
-                    | "solid-turn"
-                    | "solid-clipboard"
-                    | "hover-delete"
-                    | "hover-delete-priority"
-                    | "hover-delete-group"
-                    | "solid-cut"
-                    | "solid-delete"
-                    | "terrain-copy"
-                    | "terrain-cut"
-                    | "terrain-delete"
-                    | "solid-transfer"
-                    | "solid-insert"
-                    | "terrain-transfer"
-                    | "terrain-insert"
-                    | "library-starter"
-                    | "library-bench"
-                    | "library-bench-unique"
-                    | "library-bench-nested"
-                    | "selection-boundary"
-                    | "selection-nested-boundary"
-                    | "group-feedback"
-                    | "selection-endpoint"
-                    | "selection-copy-endpoint"
-                    | "endpoint-group"
-                    | "member-component"
-                    | "member-unique"
-                    | "selection-feedback"
-                    | "transform-context"
-                    | "member-unique-mixed"
-                    | "member-unique-many"
-                    | "enter-mixed"
-                    | "explode-mixed"
-                    | "unlock-context"
-                    | "lock-mixed"
-                    | "align-face"
-                    | "soften-faces"
-                    | "show-edge"
-                    | "explode-many"
-                    | "unique-container"
-                    | "explode-complete"
-                    | "fit-reference"
-                    | "cut-corner"
-                    | "member-corner"
-                    | "rotated-values"
-                    | "rotated-front"
-                    | "rotated-inset"
-                    | "rotated-scope"
-                    | "rotated-lock"
-                    | "rotated-border"
-                    | "rotated-axes"
-                    | "rotated-placed"
-                    | "rotated-alt"
-                    | "mixed-many"
-                    | "mixed-corner"
-                    | "mixed-instance"
-                    | "mixed-families"
-                    | "mixed-nested"
-                    | "unique-shell"
-                    | "release-shell"
-                    | "wrap-shell"
-                    | "cabinet-task"
-                    | "plate-task"
-                    | "array-task"
-                    | "furniture-task"
-                    | "roof-task"
-                    | "appearance"
-                    | "ui-states"
-                    | "release-copy"
-                    | "parts-panel"
-                    | "split-parts"
-                    | "part-skins"
-                    | "brick-scale"
-                    | "guide-group"
-                    | "weld-multi"
-                    | "weld-values"
-                    | "weld-turn"
-                    | "scale-instance"
-                    | "paper-hatch"
-                    | "aggregate-hatch"
-                    | "stone-hatch"
-                    | "grain-hatch"
-                    | "band-hatch"
-                    | "paving-hatch"
-                    | "landscape-hatch"
-                    | "model-hatch"
-                    | "timber-hatch"
-                    | "pat-import"
-                    | "layer-lines"
-                    | "lin-import"
-                    | "model-lines"
-                    | "line-color"
-                    | "line-text"
-                    | "line-remove"
-                    | "layer-rows"
-                    | "layer-isolation"
-                    | "layer-order"
-                    | "layer-rename"
-                    | "layer-active"
-                    | "calculation"
-                    | "visibility"
-                    | "rotation"
-                    | "inset"
-                    | "window"
-                    | "room"
-                    | "guide-room"
-                    | "modeling"
-            )
-        }) {
-            return Err(Error::other("Unknown FORMO_QA_SUITES entry"));
-        }
-        Ok(Self(names))
-    }
-
-    fn includes(&self, name: &str) -> bool {
-        self.0.is_empty() || self.0.iter().any(|s| s == name)
     }
 }
 
@@ -548,17 +170,87 @@ struct Replay {
     skip: u8,
 }
 
+fn request_screenshot(ctx: &Context, path: PathBuf) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+}
+
+fn capture_series(ctx: &Context, project: &Path, stem: &str) -> impl Fn(&str) + Copy {
+    move |label| request_screenshot(ctx, project.with_file_name(format!("{stem}-{label}.png")))
+}
+
+fn screenshots(events: &[Event]) -> impl Iterator<Item = (&Path, &egui::ColorImage)> {
+    events.iter().filter_map(|event| {
+        let Event::Screenshot {
+            image, user_data, ..
+        } = event
+        else {
+            return None;
+        };
+        let path = user_data.data.as_ref()?.downcast_ref::<PathBuf>()?;
+        Some((path.as_path(), image.as_ref()))
+    })
+}
+
+// A readback can take several frames. Keep the current step, including its
+// open project, until the requested image arrives. The suite timeout still
+// applies if the backend never returns it.
+fn capture_ready(ctx: &Context, events: &[Event], path: PathBuf) -> bool {
+    let pending = egui::Id::new(("replay-capture", &path));
+    if screenshots(events).any(|(file, _)| file == path) {
+        ctx.data_mut(|d| d.remove::<bool>(pending));
+        return true;
+    }
+    if ctx.data(|d| d.get_temp::<bool>(pending)).is_none() {
+        ctx.data_mut(|d| d.insert_temp(pending, true));
+        request_screenshot(ctx, path);
+    }
+    ctx.request_repaint();
+    false
+}
+
+#[test]
+fn replay_capture_waits_for_its_image_without_resending() {
+    let ctx = Context::default();
+    let image = |name: &str| Event::Screenshot {
+        viewport_id: egui::ViewportId::ROOT,
+        user_data: egui::UserData::new(PathBuf::from(name)),
+        image: egui::ColorImage::filled([1, 1], egui::Color32::WHITE).into(),
+    };
+    let frame = |events: &[Event]| {
+        let mut ready = false;
+        let output = ctx.run(Default::default(), |ctx| {
+            ready = capture_ready(ctx, events, "reopened.png".into());
+        });
+        let requests = output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .filter(|c| matches!(c, egui::ViewportCommand::Screenshot(_)))
+            .count();
+        (ready, requests)
+    };
+    assert_eq!(frame(&[]), (false, 1));
+    assert_eq!(frame(&[image("other/reopened.png")]), (false, 0));
+    assert_eq!(frame(&[]), (false, 0));
+    assert_eq!(
+        frame(&[image("other.png"), image("reopened.png")]),
+        (true, 0)
+    );
+    assert_eq!(frame(&[]), (false, 1));
+}
+
 impl Replay {
-    // Screenshots include the current frame's input. Hold this phase for
-    // one frame so the next shortcut cannot change the state being recorded.
-    fn before_shortcut(ctx: &Context, id: egui::Id, capture: impl FnOnce()) -> bool {
-        if ctx.data_mut(|d| d.remove_temp::<bool>(id)).is_some() {
-            return false;
-        }
-        ctx.data_mut(|d| d.insert_temp(id, true));
-        capture();
-        ctx.request_repaint();
-        true
+    // run() verifies the capture directory is the project directory before launch.
+    fn screenshot(&self, ctx: &Context, name: impl AsRef<std::ffi::OsStr>) {
+        let path = self.path.with_file_name(name);
+        request_screenshot(ctx, path);
+    }
+
+    // Wait before injecting the next shortcut or opening a different file.
+    fn capture_step(&self, ctx: &Context, stem: &str, shot: Option<&str>) -> bool {
+        shot.is_none_or(|label| {
+            let path = self.path.with_file_name(format!("{stem}-{label}.png"));
+            capture_ready(ctx, &self.step_screenshots, path)
+        })
     }
 
     // Hold the same short-lived project lock as a backup. The real editor
@@ -1433,7 +1125,7 @@ impl Replay {
         };
         eprintln!("group-display {phase}");
         match phase {
-            1217 => {
+            0 => {
                 let bytes = Document::default().export_fm();
                 std::fs::File::create_new(&path)
                     .and_then(|mut f| f.write_all(&bytes))
@@ -1447,7 +1139,7 @@ impl Replay {
                     },
                 );
             }
-            1218 => self.app.replay_recipe(
+            1 => self.app.replay_recipe(
                 ctx,
                 json!({"version":1,"action":"apply","steps":[
                     {"op":"rectangle","as":"one","size":[1,1]},
@@ -1456,36 +1148,36 @@ impl Replay {
                     {"op":"rectangle","origin":[6,0,0],"size":[1,1]}
                 ]}),
             )?,
-            1219 => key(raw, Key::Num1, ctrl),
-            1220 => {
+            2 => key(raw, Key::Num1, ctrl),
+            3 => {
                 self.app.run(ctx, Action::Parallel);
                 self.app.run(ctx, Action::FitModel);
             }
-            1221..=1223 => self.pointer(
+            4..=6 => self.pointer(
                 raw,
                 [3.5, 0.5, 0.],
-                [None, Some(true), Some(false)][usize::from(phase - 1221)],
+                [None, Some(true), Some(false)][usize::from(phase - 4)],
             )?,
-            1224 => self.app.run(ctx, Action::EnterGroup),
-            1233 => {
+            7 => self.app.run(ctx, Action::EnterGroup),
+            16 => {
                 check(visible_edges(&self.app)? == 12, "temporary display reset")?;
                 // Wait for the refresh before sending a shortcut in the next phase.
                 self.app.load_native_preferences(ctx);
             }
-            1225 | 1234 => {
+            8 | 17 => {
                 check(
                     self.app.edit_instances == Some(2)
-                        && visible_edges(&self.app)? == if phase == 1225 { 12 } else { 8 },
+                        && visible_edges(&self.app)? == if phase == 8 { 12 } else { 8 },
                     "peer visibility before toggle",
                 )?;
                 key(raw, Key::Comma, ctrl);
             }
-            1226..=1231 | 1235..=1240 => {
+            9..=14 | 18..=23 => {
                 check(self.app.import_modal(), "preferences shortcut")?;
-                let step = if phase < 1233 {
-                    phase - 1226
+                let step = if phase < 16 {
+                    phase - 9
                 } else {
-                    phase - 1235
+                    phase - 18
                 };
                 let id = if step < 3 {
                     "qa-hide-peers"
@@ -1494,28 +1186,28 @@ impl Replay {
                 };
                 preferences::click(ctx, raw, step, id)?;
             }
-            1232 | 1241 => {
+            15 | 24 => {
                 check(
                     !self.app.import_modal()
-                        && visible_edges(&self.app)? == if phase == 1232 { 8 } else { 12 },
+                        && visible_edges(&self.app)? == if phase == 15 { 8 } else { 12 },
                     "apply preference to open group",
                 )?;
-                if phase == 1232 {
+                if phase == 15 {
                     // Reload from the isolated QA profile through the startup reader.
                     self.app.apply_group_display(ctx, Default::default());
                 } else {
                     self.app.run(ctx, Action::LeaveGroup);
                 }
             }
-            1242 => {
+            25 => {
                 check(
                     self.app.edit_path.is_empty() && visible_edges(&self.app)? == 12,
                     "restore peers on exit",
                 )?;
                 key(raw, Key::S, ctrl);
             }
-            1243 => self.app.run(ctx, Action::CloseProject),
-            1244 => check(
+            26 => self.app.run(ctx, Action::CloseProject),
+            27 => check(
                 self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
                 "seed after group display",
             )?,
@@ -1536,8 +1228,8 @@ impl Replay {
         let fixture = include_bytes!("../../formo_core/tests/fixtures/qt-scenes.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         match phase {
-            1199 | 1207 | 1213 => {
-                let path = if phase == 1199 {
+            0 | 8 | 14 => {
+                let path = if phase == 0 {
                     std::fs::File::create_new(&source)
                         .and_then(|mut f| f.write_all(fixture))
                         .map_err(|e| e.to_string())?;
@@ -1555,7 +1247,7 @@ impl Replay {
                     },
                 );
             }
-            1200 | 1208 => {
+            1 | 9 => {
                 check(
                     self.app.views.len() == 2
                         && self.app.objects.len() == 2
@@ -1564,7 +1256,7 @@ impl Replay {
                         && self.app.scene_browser.folders.len() == 3,
                     "Qt view and folder import",
                 )?;
-                if phase == 1200 {
+                if phase == 1 {
                     check(
                         !self.app.objects[0].hidden
                             && self.app.viewport.face_mode() == formo_api::FaceMode::Monochrome,
@@ -1578,10 +1270,10 @@ impl Replay {
                         "reopen Plan without reviving the Qt project style",
                     )?;
                 }
-                let id = self.app.views[usize::from(phase == 1208)].id.clone();
+                let id = self.app.views[usize::from(phase == 9)].id.clone();
                 self.app.show_scene(ctx, &id);
             }
-            1201 | 1203 => {
+            2 | 4 => {
                 check(
                     self.app.objects[0].hidden
                         && !self.app.objects[1].hidden
@@ -1593,18 +1285,18 @@ impl Replay {
                             .any(|l| l.name == "Roof" && !l.visible),
                     "Plan hides one peer and Roof",
                 )?;
-                if phase == 1201 {
+                if phase == 2 {
                     key(raw, Key::Z, ctrl);
                 }
             }
-            1202 => {
+            3 => {
                 check(
                     !self.app.objects[0].hidden && !self.app.objects[1].hidden,
                     "undo scene",
                 )?;
                 key(raw, Key::Y, ctrl);
             }
-            1204 => {
+            5 => {
                 check(
                     !copy.try_exists().map_err(|e| e.to_string())?,
                     "fresh Qt migration destination",
@@ -1619,7 +1311,7 @@ impl Replay {
                     reply,
                 );
             }
-            1205 | 1211 | 1215 => {
+            6 | 12 | 16 => {
                 check(
                     self.app.document_path.as_ref() == Some(&copy)
                         && std::fs::read(&source).map_err(|e| e.to_string())? == fixture,
@@ -1627,11 +1319,11 @@ impl Replay {
                 )?;
                 self.app.run(ctx, Action::CloseProject);
             }
-            1206 | 1212 | 1216 => check(
+            7 | 13 | 17 => check(
                 self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
                 "return to seed after Qt file",
             )?,
-            1209 => {
+            10 => {
                 check(
                     !self.app.objects[0].hidden
                         && self.app.viewport.camera_pose().lens.two_point
@@ -1643,8 +1335,8 @@ impl Replay {
                     json!({"op":"scene_folder_rename","folder":"Upper","name":"Levels"}),
                 );
             }
-            1210 => key(raw, Key::S, ctrl),
-            1214 => check(
+            11 => key(raw, Key::S, ctrl),
+            15 => check(
                 self.app.views[0].folder.as_deref() == Some("Levels")
                     && self.app.views[1].camera.unwrap().lens.two_point
                     && self.app.objects.iter().all(|o| !o.hidden),
@@ -4060,45 +3752,62 @@ impl Replay {
         self.clipboard_checkpoint = None;
     }
 
+    // A refusal belongs to a specific input. Earlier suites can grow without
+    // changing which errors are expected in a later one.
+    fn expects_error(&self, error: &str) -> bool {
+        match self.stage {
+            0 if self.path_phase == 15 && self.path_retry == 5 && error.starts_with("折线端点") => true,
+            0 if self.room.expects_rejection() && error.starts_with("贴边分区") => true,
+            0 if self.clipboard_phase < ui_states::END => {
+                let (name, range) = self.suites.at(self.clipboard_phase);
+                let Some(step) = self.clipboard_phase.checked_sub(range.start) else {
+                    return false;
+                };
+                match (name, step) {
+                    ("rotated-lock", 13 | 14) => {
+                        self.app.value_invalid
+                            && self.app.value_text == "1m;90"
+                            && rotated_lock::overlap_message(error)
+                    }
+                    ("layer-template", 31) | ("layer-bricks", 15) => {
+                        error.starts_with("图层模板未导入")
+                            || error.starts_with("Layer template not imported")
+                    }
+                    // Only the shared-component refusal raises an error. Empty
+                    // selections must use a transient status message instead.
+                    ("group-feedback", 48 | 49) => {
+                        error.starts_with("暂不支持在组件内部建组")
+                            || error.starts_with("Grouping inside a component is unavailable")
+                    }
+                    ("tree-move", 43) => Some(error) == self.app.hidden_motion_hint(),
+                    ("nested-review", 31) => {
+                        error.contains("父组的唯一成员") || error.contains("only member of its parent")
+                    }
+                    ("division-values", 23) => {
+                        error.contains("分割线终点") || error.contains("End the division")
+                    }
+                    _ => false,
+                }
+            }
+            10 => self.offset_phase == 11 && error.starts_with("偏移后"),
+            31 => self.material_phase == 3 && error.starts_with("conflict"),
+            119 => {
+                (self.checked_group_click
+                    && self.regroup_phase == 1
+                    && (error.contains("完成选择") || error.contains("Finish selecting")))
+                    || (self.removal_phase == 2
+                        && (error.contains("隐藏构件") || error.contains("hidden objects")))
+            }
+            _ => false,
+        }
+    }
+
     fn drive(&mut self, ctx: &Context, raw: &mut RawInput) -> Result<bool, String> {
         if self.clipboard_checkpoint.unwrap_or(self.suite_start).elapsed() > Duration::from_secs(90) {
             return Err("replay suite timed out".into());
         }
         if let Some(error) = &self.app.error
-            && !(self.stage == 0
-                && matches!(self.clipboard_phase.checked_sub(20591), Some(13 | 14))
-                && self.app.value_invalid && self.app.value_text == "1m;90"
-                && rotated_lock::overlap_message(error))
-            && !(self.stage == 0 && (self.clipboard_phase == 18548 + 31
-                || self.clipboard_phase == 18807 + 15)
-                && (error.starts_with("图层模板未导入")
-                    || error.starts_with("Layer template not imported")))
-            && !(self.stage == 0
-                && self.path_phase == 15
-                && self.path_retry == 5
-                && error.starts_with("折线端点"))
-            // Only the shared-component refusal raises an error. Empty
-            // selections must use a transient status message instead.
-            && !(self.stage == 0
-                && matches!(self.clipboard_phase.checked_sub(14452), Some(48 | 49))
-                && (error.starts_with("暂不支持在组件内部建组")
-                    || error.starts_with("Grouping inside a component is unavailable")))
-            && !(self.stage == 0 && self.clipboard_phase == 10366 + 43
-                && Some(error.as_str()) == self.app.hidden_motion_hint())
-            && !(self.stage == 0 && self.clipboard_phase == 9706 + 31
-                && (error.contains("父组的唯一成员") || error.contains("only member of its parent")))
-            && !(self.stage == 0 && self.clipboard_phase == 5492 + 23
-                && (error.contains("分割线终点") || error.contains("End the division")))
-            && !(self.stage == 0 && self.room.expects_rejection() && error.starts_with("贴边分区"))
-            && !(self.stage == 10 && self.offset_phase == 11 && error.starts_with("偏移后"))
-            && !(self.stage == 119
-                && self.checked_group_click
-                && self.regroup_phase == 1
-                && (error.contains("完成选择") || error.contains("Finish selecting")))
-            && !(self.stage == 31 && self.material_phase == 3 && error.starts_with("conflict"))
-            && !(self.stage == 119
-                && self.removal_phase == 2
-                && (error.contains("隐藏构件") || error.contains("hidden objects")))
+            && !self.expects_error(error)
         {
             return Err(error.clone());
         }
@@ -4163,680 +3872,304 @@ impl Replay {
         };
         let n = self.stage;
         while n == 0 && self.clipboard_phase < ui_states::END {
-            let (name, end) = match self.clipboard_phase {
-                // These selectors jump only to isolated project boundaries.
-                // An unfiltered run or an explicit clipboard request always
-                // drives the complete original sequence, without duplicates.
-                0..=137 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-root-paste") => {
-                    self.clipboard_phase = self.clipboard_phase.max(112);
-                    ("clipboard-root-paste", 138)
-                }
-                0..=656 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-member-rotation") => {
-                    self.clipboard_phase = self.clipboard_phase.max(567);
-                    ("clipboard-member-rotation", 657)
-                }
-                0..=962 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-linked-wrapper") => {
-                    self.clipboard_phase = self.clipboard_phase.max(916);
-                    ("clipboard-linked-wrapper", 963)
-                }
-                0..=985 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-child-wrap") => {
-                    self.clipboard_phase = self.clipboard_phase.max(963);
-                    ("clipboard-child-wrap", 986)
-                }
-                0..=1129 => ("clipboard", 1130),
-                1130..=1162 => ("scenes", 1163),
-                1163..=1198 => ("visibility", 1199),
-                1199..=1216 => ("qt-scenes", 1217),
-                1217..=1244 => ("group-display", 1245),
-                1245..=1307 => ("save-history", 1308),
-                1308..=1350 => ("document-units", 1351),
-                1351..=1373 => ("dimension-style", 1374),
-                1374..=1432 => ("dimension-pull", 1433),
-                1433..=1482 => ("crossing", 1483),
-                1483..=1525 => ("line-inference", 1526),
-                1526..=1576 => ("line-lock", 1577),
-                1577..=1640 => ("line-points", 1641),
-                1641..=1735 => ("line-align", 1736),
-                1736..=1773 => ("move-axes", 1774),
-                1774..=1859 => ("tape-axes", 1860),
-                1860..=1910 => ("shape-axes", 1911),
-                1911..=1980 => ("profile-values", 1981),
-                1981..=2026 => ("drawing-values", 2027),
-                2027..=2081 => ("value-readout", 2082),
-                2082..=2144 => ("pull-values", 2145),
-                2145..=2209 => ("arc-values", 2210),
-                2210..=2270 => ("arc-tangent", 2271),
-                2271..=2348 => ("arc-wire", 2349),
-                2349..=2408 => ("arc-partition", 2409),
-                2409..=2497 => ("arc-fillet", 2498),
-                2498..=2568 => ("arc-enlarge", 2569),
-                2569..=2642 => ("arc-series", 2643),
-                2643..=2704 => ("arc-pull", 2705),
-                2705..=2795 => ("arc-copy", 2796),
-                2796..=2881 => ("arc-edit", 2882),
-                2882..=3016 => ("arc-scope", 3017),
-                3017..=3102 => ("arc-scope-pull", 3103),
-                3103..=3188 => ("arc-bridge", 3189),
-                3189..=3274 => ("arc-scope-draw", 3275),
-                3275..=3383 => ("arc-scope-fillet", 3384),
-                3384..=3469 => ("arc-contact", 3470),
-                3470..=3539 => ("arc-legacy", 3540),
-                3540..=3595 => ("arc-junction", 3596),
-                3596..=3648 => ("arc-boundary", 3649),
-                3649..=3720 => ("arc-holes", 3721),
-                3721..=3803 => ("arc-terrace", 3804),
-                3804..=3918 => ("arc-scope-terrace", 3919),
-                3919..=3980 => ("arc-across", 3981),
-                3981..=4060 => ("arc-across-edit", 4061),
-                4061..=4149 => ("arc-across-copy", 4150),
-                4150..=4267 => ("follow-arc", 4268),
-                4268..=4316 => ("revolve", 4317),
-                4317..=4387 => ("sphere", 4388),
-                4388..=4458 => ("torus", 4459),
-                4459..=4509 => ("equator", 4510),
-                4510..=4580 => ("crossed-circles", 4581),
-                4581..=4670 => ("wire-sphere", 4671),
-                4671..=4710 => ("circle-parts", 4711),
-                4711..=4765 => ("circle-rejoin", 4766),
-                4766..=4828 => ("circle-pull", 4829),
-                4829..=4918 => ("angled-sphere", 4919),
-                4919..=4982 => ("follow-panel", 4983),
-                4983..=5049 => ("follow-bend", 5050),
-                5050..=5092 => ("mixed-preview", 5093),
-                5093..=5147 => ("section-motion", 5148),
-                5148..=5210 => ("box-motion", 5211),
-                5211..=5311 => ("section-menu", 5312),
-                5312..=5360 => ("section-style", 5361),
-                5361..=5405 => ("section-defaults", 5406),
-                5406..=5457 => ("box-switch", 5458),
-                5458..=5491 => ("joined-line-values", 5492),
-                5492..=5541 => ("division-values", 5542),
-                5542..=5595 => ("trace-soft", 5596),
-                5596..=5652 => ("family-division", 5653),
-                5653..=5702 => ("line-continue", 5703),
-                5703..=5751 => ("scale-values", 5752),
-                5752..=5927 => ("layer-hatch", 5928),
-                5928..=6043 => ("brick-size", 6044),
-                6044..=6101 => ("wall-brick", 6102),
-                6102..=6222 => ("brick-joints", 6223),
-                6223..=6323 => ("brick-bonds", 6324),
-                6324..=6437 => ("brick-english", 6438),
-                6438..=6524 => ("brick-mixed", 6525),
-                6525..=6597 => ("copy-values", 6598),
-                6598..=6655 => ("motion-values", 6656),
-                6656..=6714 => ("child-values", 6715),
-                6715..=6786 => ("multi-values", 6787),
-                6787..=6854 => ("aid-values", 6855),
-                6855..=6911 => ("annotation-values", 6912),
-                6912..=6955 => ("pane-fit", 6956),
-                6956..=7026 => ("brick-honeycomb", 7027),
-                7027..=7105 => ("brick-block", 7106),
-                7106..=7184 => ("brick-aac", 7185),
-                7185..=7263 => ("brick-hollow", 7264),
-                7264..=7342 => ("brick-perforated", 7343),
-                7343..=7421 => ("brick-precast", 7422),
-                7422..=7454 => ("hinge", 7455),
-                7455..=7504 => ("hinge-continue", 7505),
-                7505..=7537 => ("weld-values", 7538),
-                7538..=7575 => ("weld-turn", 7576),
-                7576..=7624 => ("scale-instance", 7625),
-                7625..=7674 => ("paper-hatch", 7675),
-                7675..=7724 => ("aggregate-hatch", 7725),
-                7725..=7774 => ("stone-hatch", 7775),
-                7775..=7824 => ("grain-hatch", 7825),
-                7825..=7874 => ("band-hatch", 7875),
-                7875..=7924 => ("paving-hatch", 7925),
-                7925..=7974 => ("landscape-hatch", 7975),
-                7975..=8024 => ("model-hatch", 8025),
-                8025..=8074 => ("timber-hatch", 8075),
-                8075..=8129 => ("calculation", 8130),
-                8130..=8187 => ("pat-import", 8188),
-                8188..=8222 => ("layer-lines", 8223),
-                8223..=8272 => ("lin-import", 8273),
-                8273..=8303 => ("model-lines", 8304),
-                8304..=8351 => ("line-color", 8352),
-                8352..=8405 => ("line-text", 8406),
-                8406..=8465 => ("line-remove", 8466),
-                8466..=8523 => ("layer-rows", 8524),
-                8524..=8602 => ("layer-isolation", 8603),
-                8603..=8651 => ("layer-order", 8652),
-                8652..=8702 => ("layer-rename", 8703),
-                8703..=8748 => ("layer-active", 8749),
-                8749..=8783 => ("guide-array", 8784),
-                8784..=8819 => ("weld-selection", 8820),
-                8820..=8855 => ("weld-bridge", 8856),
-                8856..=8891 => ("weld-reverse", 8892),
-                8892..=8941 => ("weld-scope", 8942),
-                8942..=8991 => ("weld-family", 8992),
-                8992..=9045 => ("weld-paste", 9046),
-                9046..=9083 => ("move-base", 9084),
-                9084..=9145 => ("move-coordinates", 9146),
-                9146..=9203 => ("motion-coordinates", 9204),
-                9204..=9238 => ("move-turn", 9239),
-                9239..=9275 => ("child-turn", 9276),
-                9276..=9304 => ("direct-turn", 9305),
-                9305..=9335 => ("family-turn", 9336),
-                9336..=9361 => ("zoom-lens", 9362),
-                9362..=9377 => ("focus-return", 9378),
-                9378..=9415 => ("fold-move", 9416),
-                9416..=9445 => ("fold-box", 9446),
-                9446..=9477 => ("fold-turn", 9478),
-                9478..=9509 => ("turn-flat", 9510),
-                9510..=9536 => ("sequence", 9537),
-                9537..=9572 => ("weld-multi", 9573),
-                9573..=9608 => ("guide-weld", 9609),
-                9609..=9650 => ("guide-group", 9651),
-                9651..=9705 => ("guide-scale", 9706),
-                9706..=9752 => ("nested-review", 9753),
-                9753..=9797 => ("mixed-review", 9798),
-                9798..=9840 => ("weld-group", 9841),
-                9841..=9908 => ("aid-weld", 9909),
-                9909..=9945 => ("oblique-child", 9946),
-                9946..=9983 => ("transfer-child", 9984),
-                9984..=10021 => ("transfer-curves", 10022),
-                10022..=10054 => ("transfer-twin", 10055),
-                10055..=10099 => ("cut-curves", 10100),
-                10100..=10126 => ("wrap-curves", 10127),
-                10127..=10165 => ("loose-rims", 10166),
-                10166..=10191 => ("owner-rims", 10192),
-                10192..=10217 => ("nested-rims", 10218),
-                10218..=10243 => ("mixed-rims", 10244),
-                10244..=10299 => ("earlier-rims", 10300),
-                10300..=10335 => ("near-panel", 10336),
-                10336..=10365 => ("front-wire", 10366),
-                10366..=10411 => ("tree-move", 10412),
-                10412..=10442 => ("tree-visibility", 10443),
-                10443..=10479 => ("box-extend", 10480),
-                10480..=10520 => ("tree-keys", 10521),
-                10521..=10547 => ("tree-range", 10548),
-                10548..=10583 => ("tree-filter", 10584),
-                10584..=10627 => ("tree-order", 10628),
-                10628..=10682 => ("tree-branch", 10683),
-                10683..=10719 => ("tree-lock", 10720),
-                10720..=10766 => ("tree-isolate", 10767),
-                10767..=10830 => ("tree-flags", 10831),
-                10831..=10864 => ("tree-heading", 10865),
-                10865..=10928 => ("tree-drop", 10929),
-                10929..=10971 => ("tree-instances", 10972),
-                10972..=11024 => ("tree-paint", 11025),
-                11025..=11100 => ("tree-layer", 11101),
-                11101..=11174 => ("tree-child", 11175),
-                11175..=11207 => ("library", 11208),
-                11208..=11241 => ("library-insert", 11242),
-                11242..=11268 => ("library-unique", 11269),
-                11269..=11297 => ("library-hidden", 11298),
-                11298..=11331 => ("library-replace", 11332),
-                11332..=11373 => ("library-kept", 11374),
-                11374..=11409 => ("library-rims", 11410),
-                11410..=11457 => ("library-nested", 11458),
-                11458..=11485 => ("library-starter", 11486),
-                11486..=11538 => ("parts-panel", 11539),
-                11539..=11574 => ("split-parts", 11575),
-                11575..=11614 => ("part-skins", 11615),
-                11615..=11680 => ("brick-scale", 11681),
-                11681..=11696 => ("pointer-return", 11697),
-                11697..=11757 => ("leader-ime", 11758),
-                11758..=11809 => ("solid-text", 11810),
-                11810..=11896 => ("terrain-brush", 11897),
-                11897..=11958 => ("site-trace", 11959),
-                11959..=12062 => ("terrain-contour", 12063),
-                12063..=12176 => ("terrain-build", 12177),
-                12177..=12215 => ("paint-sample", 12216),
-                12216..=12276 => ("texture-pins", 12277),
-                12277..=12337 => ("reference-image", 12338),
-                12338..=12401 => ("solid-mixed", 12402),
-                12402..=12522 => ("reference-opacity", 12523),
-                12523..=12623 => ("reference-move", 12624),
-                12624..=12744 => ("reference-size", 12745),
-                12745..=12875 => ("reference-turn", 12876),
-                12876..=13005 => ("reference-scale", 13006),
-                13006..=13119 => ("reference-lock", 13120),
-                13120..=13239 => ("reference-explode", 13240),
-                13240..=13372 => ("reference-remove", 13373),
-                13373..=13506 => ("reference-group", 13507),
-                13507..=13656 => ("reference-multi", 13657),
-                13657..=13788 => ("reference-review", 13789),
-                13789..=13859 => ("face-me", 13860),
-                13860..=13946 => ("scale-figure", 13947),
-                13947..=13990 => ("model-insert", 13991),
-                13991..=14030 => ("model-file", 14031),
-                14031..=14070 => ("model-legacy", 14071),
-                14071..=14110 => ("model-picture", 14111),
-                14111..=14173 => ("library-bench", 14174),
-                14174..=14242 => ("library-bench-unique", 14243),
-                14243..=14282 => ("model-legacy-paint", 14283),
-                14283..=14339 => ("selection-boundary", 14340),
-                14340..=14411 => ("library-bench-nested", 14412),
-                14412..=14451 => ("selection-nested-boundary", 14452),
-                14452..=14508 => ("group-feedback", 14509),
-                14509..=14540 => ("selection-endpoint", 14541),
-                14541..=14620 => ("library-replace-selection", 14621),
-                14621..=14650 => ("mixed-unique", 14651),
-                14651..=14712 => ("terrain-explode", 14713),
-                14713..=14781 => ("solid-explode", 14782),
-                14782..=14809 => ("group-undo-move", 14810),
-                14810..=14837 => ("group-explode-selection", 14838),
-                14838..=14871 => ("component-undo-selection", 14872),
-                14872..=14896 => ("delete-undo-face", 14897),
-                14897..=14921 => ("delete-undo-edge", 14922),
-                14922..=14961 => ("weld-history", 14962),
-                14962..=14995 => ("guide-history-array", 14996),
-                14996..=15029 => ("guide-history-weld", 15030),
-                15030..=15063 => ("guide-history-delete", 15064),
-                15064..=15095 => ("guide-group-history", 15096),
-                15096..=15127 => ("guide-component-history", 15128),
-                15128..=15161 => ("guide-clipboard-copy", 15162),
-                15162..=15206 => ("guide-clipboard-cut", 15207),
-                15207..=15266 => ("group-delete-history", 15267),
-                15267..=15326 => ("instance-cut-history", 15327),
-                15327..=15373 => ("child-copy-history", 15374),
-                15374..=15420 => ("child-turn-history", 15421),
-                15421..=15476 => ("child-mixed-history", 15477),
-                15477..=15557 => ("solid-copy", 15558),
-                15558..=15638 => ("solid-turn", 15639),
-                15639..=15719 => ("solid-clipboard", 15720),
-                15720..=15750 => ("hover-delete", 15751),
-                15751..=15781 => ("hover-delete-priority", 15782),
-                15782..=15841 => ("hover-delete-group", 15842),
-                15842..=15922 => ("solid-cut", 15923),
-                15923..=15976 => ("solid-delete", 15977),
-                15977..=16095 => ("terrain-copy", 16096),
-                16096..=16198 => ("terrain-cut", 16199),
-                16199..=16277 => ("terrain-delete", 16278),
-                16278..=16363 => ("solid-transfer", 16364),
-                16364..=16449 => ("solid-insert", 16450),
-                16450..=16568 => ("terrain-transfer", 16569),
-                16569..=16687 => ("terrain-insert", 16688),
-                16688..=16745 => ("annotation-clipboard-copy", 16746),
-                16746..=16814 => ("annotation-clipboard-cut", 16815),
-                16815..=16861 => ("annotation-group-history", 16862),
-                16862..=16917 => ("annotation-component-history", 16918),
-                16918..=16977 => ("annotation-move-copy", 16978),
-                16978..=17059 => ("annotation-move-array", 17060),
-                17060..=17160 => ("annotation-rotate-copy", 17161),
-                17161..=17283 => ("annotation-rotate-array", 17284),
-                17284..=17353 => ("annotation-explode-history", 17354),
-                17354..=17434 => ("annotation-explode-separated", 17435),
-                17435..=17502 => ("annotation-unique-history", 17503),
-                17503..=17576 => ("annotation-unique-vertex", 17577),
-                17577..=17659 => ("mixed-replace", 17660),
-                17660..=17752 => ("selection-layer", 17753),
-                17753..=17853 => ("mixed-layer", 17854),
-                17854..=17947 => ("reference-layer", 17948),
-                17948..=18039 => ("section-layer", 18040),
-                18040..=18128 => ("layer-membership", 18129),
-                18129..=18202 => ("member-layer", 18203),
-                18203..=18229 => ("qt-sections", 18230),
-                18230..=18317 => ("layer-folders", 18318),
-                18318..=18441 => ("layer-filter", 18442),
-                18442..=18547 => ("layer-print", 18548),
-                18548..=18618 => ("layer-template", 18619),
-                18619..=18699 => ("layer-new-hidden", 18700),
-                18700..=18806 => ("layer-merge", 18807),
-                18807..=18897 => ("layer-bricks", 18898),
-                18898..=18992 => ("layer-brick-project", 18993),
-                18993..=19063 => ("layer-opacity", 19064),
-                19064..=19183 => ("layer-pens", 19184),
-                19184..=19288 => ("layer-legend", 19289),
-                19289..=19345 => ("selection-copy-endpoint", 19346),
-                19346..=19385 => ("endpoint-group", 19386),
-                19386..=19447 => ("member-component", 19448),
-                19448..=19523 => ("member-unique", 19524),
-                19524..=19570 => ("selection-feedback", 19571),
-                19571..=19642 => ("transform-context", 19643),
-                19643..=19689 => ("member-unique-mixed", 19690),
-                19690..=19733 => ("member-unique-many", 19734),
-                19734..=19783 => ("enter-mixed", 19784),
-                19784..=19824 => ("explode-mixed", 19825),
-                19825..=19874 => ("unlock-context", 19875),
-                19875..=19911 => ("lock-mixed", 19912),
-                19912..=19970 => ("align-face", 19971),
-                19971..=20025 => ("soften-faces", 20026),
-                20026..=20083 => ("show-edge", 20084),
-                20084..=20135 => ("explode-many", 20136),
-                20136..=20186 => ("unique-container", 20187),
-                20187..=20244 => ("explode-complete", 20245),
-                20245..=20306 => ("fit-reference", 20307),
-                20307..=20348 => ("cut-corner", 20349),
-                20349..=20393 => ("member-corner", 20394),
-                20394..=20436 => ("rotated-values", 20437),
-                20437..=20477 => ("rotated-front", 20478),
-                20478..=20528 => ("rotated-inset", 20529),
-                20529..=20590 => ("rotated-scope", 20591),
-                20591..=20621 => ("rotated-lock", 20622),
-                20622..=20667 => ("rotated-border", 20668),
-                20668..=20723 => ("rotated-axes", 20724),
-                20724..=20755 => ("rotated-placed", 20756),
-                20756..=20798 => ("rotated-alt", 20799),
-                20799..=20832 => ("mixed-many", 20833),
-                20833..=20866 => ("mixed-corner", 20867),
-                20867..=20913 => ("mixed-instance", 20914),
-                20914..=20960 => ("mixed-families", 20961),
-                20961..=21015 => ("mixed-nested", 21016),
-                21016..=21051 => ("unique-shell", 21052),
-                21052..=21104 => ("release-shell", 21105),
-                21105..=21155 => ("wrap-shell", 21156),
-                21156..=21223 => ("release-copy", 21224),
-                21224..=21287 => ("cabinet-task", 21288),
-                21288..=21333 => ("plate-task", 21334),
-                21334..=21434 => ("array-task", 21435),
-                21435..=21529 => ("furniture-task", 21530),
-                21530..=21612 => ("roof-task", 21613),
-                21613..ui_states::START => ("appearance", ui_states::START),
-                _ => ("ui-states", ui_states::END),
-            };
+            let (name, range) = self.suites.at(self.clipboard_phase);
+            self.clipboard_phase = self.clipboard_phase.max(range.start);
+            let step = self.clipboard_phase - range.start;
+            let end = range.end;
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
                 continue;
             }
+            let mut auto_advance = true;
             match name {
-                "qt-scenes" => self.qt_scene_cycle(ctx, raw, self.clipboard_phase)?,
-                "group-display" => self.group_display_cycle(ctx, raw, self.clipboard_phase)?,
-                "save-history" => self.save_history_cycle(ctx, raw, self.clipboard_phase - 1245)?,
+                "qt-scenes" => self.qt_scene_cycle(ctx, raw, step)?,
+                "group-display" => self.group_display_cycle(ctx, raw, step)?,
+                "save-history" => self.save_history_cycle(ctx, raw, step)?,
                 "document-units" => {
-                    self.document_units_cycle(ctx, raw, self.clipboard_phase - 1308)?
+                    self.document_units_cycle(ctx, raw, step)?
                 }
                 "dimension-style" => {
-                    self.dimension_style_cycle(ctx, raw, self.clipboard_phase - 1351)?
+                    self.dimension_style_cycle(ctx, raw, step)?
                 }
                 "dimension-pull" => {
-                    self.dimension_pull_cycle(ctx, raw, self.clipboard_phase - 1374)?
+                    self.dimension_pull_cycle(ctx, raw, step)?
                 }
                 "arc-bridge" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3103, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-scope-draw" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3189, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-scope-pull" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3017, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-scope" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 2882, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-edit" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 2796, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-copy" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 2705, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-pull" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 2643, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
-                "arc-series" => self.arc_series_cycle(ctx, raw, self.clipboard_phase - 2569)?,
-                "arc-enlarge" => self.arc_enlarge_cycle(ctx, raw, self.clipboard_phase - 2498)?,
-                "arc-fillet" => self.arc_fillet_cycle(ctx, raw, self.clipboard_phase - 2409, name)?,
+                "arc-series" => self.arc_series_cycle(ctx, raw, step)?,
+                "arc-enlarge" => self.arc_enlarge_cycle(ctx, raw, step)?,
+                "arc-fillet" => self.arc_fillet_cycle(ctx, raw, step, name)?,
                 "arc-terrace" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3721, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-across-edit" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3981, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "sphere" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4317, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "layer-hatch" => {
-                    let n = self.clipboard_phase - 5752;
+                    let n = step;
                     self.layer_hatch_cycle(ctx, raw, n, "layer-hatch.fm")?;
                     self.reveal_hatch_fields(ctx, raw, n)?;
                 }
                 "wall-brick" => {
-                    self.wall_brick_cycle(ctx, raw, self.clipboard_phase - 6044, "wall-brick.fm")?
+                    self.wall_brick_cycle(ctx, raw, step, "wall-brick.fm")?
                 }
                 "brick-joints" => self.brick_joints_cycle(
                     ctx,
                     raw,
-                    self.clipboard_phase - 6102,
+                    step,
                     "brick-joints.fm",
                 )?,
                 "brick-english" => {
-                    self.brick_english_cycle(ctx, raw, self.clipboard_phase - 6324,"brick-english.fm")?
+                    self.brick_english_cycle(ctx, raw, step,"brick-english.fm")?
                 }
-                "copy-values" => self.copy_values_cycle(ctx, raw, self.clipboard_phase - 6525)?,
-                "hinge" => self.hinge_cycle(ctx, raw, self.clipboard_phase - 7422, false)?,
-                "hinge-continue" => self.hinge_cycle(ctx, raw, self.clipboard_phase - 7455, true)?,
-                "weld-values" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 7505, name)?,
-                "weld-turn" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 7538, name)?,
-                "weld-group" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9798, name)?,
-                "weld-multi" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9537, name)?,
-                "guide-weld" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9573, name)?,
-                "guide-group" => self.guide_group_cycle(ctx, raw, self.clipboard_phase - 9609, "guide-group.fm")?,
+                "copy-values" => self.copy_values_cycle(ctx, raw, step)?,
+                "hinge" => self.hinge_cycle(ctx, raw, step, false)?,
+                "hinge-continue" => self.hinge_cycle(ctx, raw, step, true)?,
+                "weld-values" => self.weld_values_cycle(ctx, raw, step, name)?,
+                "weld-turn" => self.weld_values_cycle(ctx, raw, step, name)?,
+                "weld-group" => self.weld_values_cycle(ctx, raw, step, name)?,
+                "weld-multi" => self.weld_values_cycle(ctx, raw, step, name)?,
+                "guide-weld" => self.weld_values_cycle(ctx, raw, step, name)?,
+                "guide-group" => self.guide_group_cycle(ctx, raw, step, "guide-group.fm")?,
                 "child-copy-history" | "child-turn-history" | "child-mixed-history" => {
-                    let length = if name == "child-mixed-history" { 56 } else { 47 };
-                    self.child_copy_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.child_copy_history_cycle(ctx, raw, step, name)?;
                 }
                 "group-delete-history" | "instance-cut-history" | "hover-delete-group" => {
-                    self.whole_removal_cycle(ctx, raw, self.clipboard_phase + 60 - end, name)?;
+                    self.whole_removal_cycle(ctx, raw, step, name)?;
                 }
                 "annotation-unique-history" | "annotation-unique-vertex" => {
-                    let length = if name == "annotation-unique-vertex" { 74 } else { 68 };
-                    self.annotation_unique_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.annotation_unique_cycle(ctx, raw, step, name)?;
                 }
                 "annotation-explode-history" | "annotation-explode-separated" => {
-                    let length = if name == "annotation-explode-history" { 70 } else { 81 };
-                    self.annotation_explode_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.annotation_explode_cycle(ctx, raw, step, name)?;
                 }
                 "annotation-rotate-copy" | "annotation-rotate-array" => {
-                    let length = if name == "annotation-rotate-copy" { 101 } else { 123 };
-                    self.annotation_rotate_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.annotation_rotate_cycle(ctx, raw, step, name)?;
                 }
                 "annotation-move-copy" | "annotation-move-array" => {
-                    let length = if name == "annotation-move-copy" { 60 } else { 82 };
-                    self.annotation_move_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.annotation_move_cycle(ctx, raw, step, name)?;
                 }
                 "annotation-clipboard-copy" | "annotation-clipboard-cut" => {
-                    let length = if name == "annotation-clipboard-copy" { 58 } else { 69 };
-                    self.annotation_clipboard_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.annotation_clipboard_cycle(ctx, raw, step, name)?;
                 }
                 "guide-clipboard-copy" | "guide-clipboard-cut" => {
-                    let length = if name == "guide-clipboard-copy" { 34 } else { 45 };
-                    self.guide_clipboard_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.guide_clipboard_cycle(ctx, raw, step, name)?;
                 }
                 "guide-group-history" | "guide-component-history"
                 | "annotation-group-history" | "annotation-component-history" => {
-                    let length = match name {
-                        "annotation-group-history" => 47,
-                        "annotation-component-history" => 56,
-                        _ => 32,
-                    };
-                    self.guide_container_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.guide_container_cycle(ctx, raw, step, name)?;
                 }
                 "motion-values" | "motion-coordinates" => {
-                    self.motion_values_cycle(ctx, raw, name, self.clipboard_phase + 58 - end)?
+                    self.motion_values_cycle(ctx, raw, name, step)?
                 }
-                "earlier-rims" => self.earlier_rims_cycle(ctx, raw, self.clipboard_phase - 10244)?,
-                "near-panel" => self.near_panel_cycle(ctx, raw, self.clipboard_phase - 10300)?,
-                "front-wire" => self.front_wire_cycle(ctx, raw, self.clipboard_phase - 10336)?,
-                "tree-move" => self.tree_move_cycle(ctx, raw, self.clipboard_phase - 10366)?,
-                "tree-visibility" => self.tree_visibility_cycle(ctx, raw, self.clipboard_phase - 10412)?,
-                "box-extend" => self.box_extend_cycle(ctx, raw, self.clipboard_phase - 10443)?,
-                "tree-keys" => self.tree_keys_cycle(ctx, raw, self.clipboard_phase - 10480)?,
-                "tree-range" => self.tree_range_cycle(ctx, raw, self.clipboard_phase - 10521)?,
+                "earlier-rims" => self.earlier_rims_cycle(ctx, raw, step)?,
+                "near-panel" => self.near_panel_cycle(ctx, raw, step)?,
+                "front-wire" => self.front_wire_cycle(ctx, raw, step)?,
+                "tree-move" => self.tree_move_cycle(ctx, raw, step)?,
+                "tree-visibility" => self.tree_visibility_cycle(ctx, raw, step)?,
+                "box-extend" => self.box_extend_cycle(ctx, raw, step)?,
+                "tree-keys" => self.tree_keys_cycle(ctx, raw, step)?,
+                "tree-range" => self.tree_range_cycle(ctx, raw, step)?,
                 "tree-filter" => {
-                    if !self.tree_filter_cycle(ctx, raw, self.clipboard_phase - 10548)? {
+                    if !self.tree_filter_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
-                "tree-order" => self.tree_order_cycle(ctx, raw, self.clipboard_phase - 10584)?,
-                "tree-branch" => self.tree_branch_cycle(ctx, raw, self.clipboard_phase - 10628)?,
-                "tree-lock" => self.tree_lock_cycle(ctx, raw, self.clipboard_phase - 10683)?,
-                "tree-isolate" => self.tree_isolate_cycle(ctx, raw, self.clipboard_phase - 10720)?,
-                "tree-flags" => self.tree_flags_cycle(ctx, raw, self.clipboard_phase - 10767)?,
-                "library-rims" => self.library_rims_cycle(ctx, raw, self.clipboard_phase - 11374)?,
-                "library-kept" => self.library_kept_cycle(ctx, raw, self.clipboard_phase - 11332)?,
-                "library-replace" => self.library_replace_cycle(ctx, raw, self.clipboard_phase - 11298, "library-replace.fm")?,
-                "brick-scale" => self.brick_scale_cycle(ctx, raw, self.clipboard_phase - 11615)?,
-                "part-skins" => self.part_skins_cycle(ctx, raw, self.clipboard_phase - 11575)?,
-                "split-parts" => self.split_parts_cycle(ctx, raw, self.clipboard_phase - 11539)?,
-                "parts-panel" => self.parts_panel_cycle(ctx, raw, self.clipboard_phase - 11486)?,
+                "tree-order" => self.tree_order_cycle(ctx, raw, step)?,
+                "tree-branch" => self.tree_branch_cycle(ctx, raw, step)?,
+                "tree-lock" => self.tree_lock_cycle(ctx, raw, step)?,
+                "tree-isolate" => self.tree_isolate_cycle(ctx, raw, step)?,
+                "tree-flags" => self.tree_flags_cycle(ctx, raw, step)?,
+                "library-rims" => self.library_rims_cycle(ctx, raw, step)?,
+                "library-kept" => self.library_kept_cycle(ctx, raw, step)?,
+                "library-replace" => self.library_replace_cycle(ctx, raw, step, "library-replace.fm")?,
+                "brick-scale" => self.brick_scale_cycle(ctx, raw, step)?,
+                "part-skins" => self.part_skins_cycle(ctx, raw, step)?,
+                "split-parts" => self.split_parts_cycle(ctx, raw, step)?,
+                "parts-panel" => self.parts_panel_cycle(ctx, raw, step)?,
                 "library-bench" | "library-bench-unique" | "library-bench-nested" => {
-                    let start = match name {
-                        "library-bench-unique" => 14174,
-                        "library-bench-nested" => 14340,
-                        _ => 14111,
-                    };
-                    if !self.library_bench_cycle(ctx, raw, self.clipboard_phase - start, name)? {
+                    if !self.library_bench_cycle(ctx, raw, step, name)? {
                         return Ok(false);
                     }
                 }
-                "selection-endpoint" => self.selection_endpoint_cycle(ctx, raw, self.clipboard_phase - 14509)?,
-                "selection-copy-endpoint" => self.endpoint_copy_cycle(ctx, raw, self.clipboard_phase - 19289)?,
-                "endpoint-group" => self.endpoint_group_cycle(ctx, raw, self.clipboard_phase - 19346)?,
-                "member-component" => self.member_component_cycle(ctx, raw, self.clipboard_phase - 19386)?,
-                "member-unique" => self.member_unique_cycle(ctx, raw, self.clipboard_phase - 19448)?,
-                "selection-feedback" => self.selection_feedback_cycle(ctx, raw, self.clipboard_phase - 19524)?,
-                "transform-context" => self.transform_context_cycle(ctx, raw, self.clipboard_phase - 19571)?,
-                "member-unique-mixed" => self.member_unique_mixed_cycle(ctx, raw, self.clipboard_phase - 19643)?,
-                "member-unique-many" => self.member_unique_many_cycle(ctx, raw, self.clipboard_phase - 19690)?,
-                "enter-mixed" => self.enter_mixed_cycle(ctx, raw, self.clipboard_phase - 19734)?,
-                "explode-mixed" => self.explode_mixed_cycle(ctx, raw, self.clipboard_phase - 19784)?,
-                "unlock-context" => self.unlock_context_cycle(ctx, raw, self.clipboard_phase - 19825)?,
-                "lock-mixed" => self.lock_mixed_cycle(ctx, raw, self.clipboard_phase - 19875)?,
-                "align-face" => self.align_face_cycle(ctx, raw, self.clipboard_phase - 19912)?,
-                "soften-faces" => self.soften_faces_cycle(ctx, raw, self.clipboard_phase - 19971)?,
-                "show-edge" => self.show_edge_cycle(ctx, raw, self.clipboard_phase - 20026)?,
-                "explode-many" => self.explode_many_cycle(ctx, raw, self.clipboard_phase - 20084)?,
-                "unique-container" => self.unique_container_cycle(ctx, raw, self.clipboard_phase - 20136)?,
-                "explode-complete" => self.explode_complete_cycle(ctx, raw, self.clipboard_phase - 20187)?,
-                "fit-reference" => self.fit_reference_cycle(ctx, raw, self.clipboard_phase - 20245)?,
-                "cut-corner" => self.cut_corner_cycle(ctx, raw, self.clipboard_phase - 20307)?,
-                "member-corner" => self.member_corner_cycle(ctx, raw, self.clipboard_phase - 20349)?,
-                "rotated-values" => self.rotated_values_cycle(ctx, raw, self.clipboard_phase - 20394)?,
-                "rotated-front" => self.rotated_front_cycle(ctx, raw, self.clipboard_phase - 20437)?,
-                "rotated-inset" => self.rotated_inset_cycle(ctx, raw, self.clipboard_phase - 20478)?,
-                "rotated-scope" => self.rotated_scope_cycle(ctx, raw, self.clipboard_phase - 20529)?,
-                "rotated-lock" => self.rotated_lock_cycle(ctx, raw, self.clipboard_phase - 20591)?,
-                "rotated-border" => self.rotated_border_cycle(ctx, raw, self.clipboard_phase - 20622)?,
-                "rotated-axes" => self.rotated_axes_cycle(ctx, raw, self.clipboard_phase - 20668)?,
-                "rotated-placed" => self.rotated_placed_cycle(ctx, raw, self.clipboard_phase - 20724)?,
-                "rotated-alt" => self.rotated_alt_cycle(ctx, raw, self.clipboard_phase - 20756)?,
+                "selection-endpoint" => self.selection_endpoint_cycle(ctx, raw, step)?,
+                "selection-copy-endpoint" => self.endpoint_copy_cycle(ctx, raw, step)?,
+                "endpoint-group" => self.endpoint_group_cycle(ctx, raw, step)?,
+                "member-component" => self.member_component_cycle(ctx, raw, step)?,
+                "member-unique" => self.member_unique_cycle(ctx, raw, step)?,
+                "selection-feedback" => self.selection_feedback_cycle(ctx, raw, step)?,
+                "transform-context" => self.transform_context_cycle(ctx, raw, step)?,
+                "member-unique-mixed" => self.member_unique_mixed_cycle(ctx, raw, step)?,
+                "member-unique-many" => self.member_unique_many_cycle(ctx, raw, step)?,
+                "enter-mixed" => self.enter_mixed_cycle(ctx, raw, step)?,
+                "explode-mixed" => self.explode_mixed_cycle(ctx, raw, step)?,
+                "unlock-context" => self.unlock_context_cycle(ctx, raw, step)?,
+                "lock-mixed" => self.lock_mixed_cycle(ctx, raw, step)?,
+                "align-face" => self.align_face_cycle(ctx, raw, step)?,
+                "soften-faces" => self.soften_faces_cycle(ctx, raw, step)?,
+                "show-edge" => self.show_edge_cycle(ctx, raw, step)?,
+                "explode-many" => self.explode_many_cycle(ctx, raw, step)?,
+                "unique-container" => self.unique_container_cycle(ctx, raw, step)?,
+                "explode-complete" => self.explode_complete_cycle(ctx, raw, step)?,
+                "fit-reference" => self.fit_reference_cycle(ctx, raw, step)?,
+                "cut-corner" => self.cut_corner_cycle(ctx, raw, step)?,
+                "member-corner" => self.member_corner_cycle(ctx, raw, step)?,
+                "rotated-values" => self.rotated_values_cycle(ctx, raw, step)?,
+                "rotated-front" => self.rotated_front_cycle(ctx, raw, step)?,
+                "rotated-inset" => self.rotated_inset_cycle(ctx, raw, step)?,
+                "rotated-scope" => self.rotated_scope_cycle(ctx, raw, step)?,
+                "rotated-lock" => self.rotated_lock_cycle(ctx, raw, step)?,
+                "rotated-border" => self.rotated_border_cycle(ctx, raw, step)?,
+                "rotated-axes" => self.rotated_axes_cycle(ctx, raw, step)?,
+                "rotated-placed" => self.rotated_placed_cycle(ctx, raw, step)?,
+                "rotated-alt" => self.rotated_alt_cycle(ctx, raw, step)?,
                 "mixed-many" => {
-                    if !self.mixed_many_cycle(ctx, raw, self.clipboard_phase - 20799)? {
+                    if !self.mixed_many_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "cabinet-task" => {
-                    if !self.cabinet_task_cycle(ctx, raw, self.clipboard_phase - 21224)? {
+                    if !self.cabinet_task_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "plate-task" => {
-                    if !self.plate_task_cycle(ctx, raw, self.clipboard_phase - 21288)? {
+                    if !self.plate_task_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "array-task" => {
-                    if !self.array_task_cycle(ctx, raw, self.clipboard_phase - 21334)? {
+                    if !self.array_task_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "furniture-task" => {
-                    if !self.furniture_task_cycle(ctx, raw, self.clipboard_phase - 21435)? {
+                    if !self.furniture_task_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
-                "appearance" => self.appearance_cycle(ctx, raw, self.clipboard_phase - 21613)?,
-                "ui-states" => self.ui_states_cycle(ctx, raw, self.clipboard_phase - ui_states::START)?,
+                "appearance" => self.appearance_cycle(ctx, raw, step)?,
+                "ui-states" => self.ui_states_cycle(ctx, raw, step)?,
                 "roof-task" => {
-                    if !self.roof_task_cycle(ctx, raw, self.clipboard_phase - 21530)? {
+                    if !self.roof_task_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "release-copy" => {
-                    if !self.release_copy_cycle(ctx, raw, self.clipboard_phase - 21156)? {
+                    if !self.release_copy_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "wrap-shell" => {
-                    if !self.wrap_shell_cycle(ctx, raw, self.clipboard_phase - 21105)? {
+                    if !self.wrap_shell_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "release-shell" => {
-                    if !self.release_shell_cycle(ctx, raw, self.clipboard_phase - 21052)? {
+                    if !self.release_shell_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "unique-shell" => {
-                    if !self.unique_shell_cycle(ctx, raw, self.clipboard_phase - 21016)? {
+                    if !self.unique_shell_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "mixed-nested" => {
-                    if !self.mixed_nested_cycle(ctx, raw, self.clipboard_phase - 20961)? {
+                    if !self.mixed_nested_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
                 "mixed-families" => {
                     if !self.mixed_instance_cycle(
-                        ctx, raw, self.clipboard_phase - 20914, mixed_families::Left::Instance,
+                        ctx, raw, step, mixed_families::Left::Instance,
                     )? {
                         return Ok(false);
                     }
                 }
                 "mixed-instance" => {
                     if !self.mixed_instance_cycle(
-                        ctx, raw, self.clipboard_phase - 20867, mixed_families::Left::Sheet,
+                        ctx, raw, step, mixed_families::Left::Sheet,
                     )? {
                         return Ok(false);
                     }
                 }
                 "mixed-corner" => {
-                    if !self.mixed_corner_cycle(ctx, raw, self.clipboard_phase - 20833)? {
+                    if !self.mixed_corner_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
-                "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
+                "weld-history" => self.welded_history_cycle(ctx, raw, step)?,
                 "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
-                    self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
+                    self.guide_history_cycle(ctx, raw, step, name)?;
                 }
                 "hover-delete" | "hover-delete-priority" => {
-                    self.local_history_cycle(ctx, raw, self.clipboard_phase + 31 - end, name)?;
+                    self.local_history_cycle(ctx, raw, step, name)?;
                 }
                 "component-undo-selection" | "delete-undo-face" | "delete-undo-edge" => {
-                    let length = if name == "component-undo-selection" { 34 } else { 25 };
-                    self.local_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                    self.local_history_cycle(ctx, raw, step, name)?;
                 }
                 "group-undo-move" | "group-explode-selection" => self.mixed_group_history_cycle(
-                    ctx, raw, self.clipboard_phase + 28 - end, name == "group-explode-selection",
+                    ctx, raw, step, name == "group-explode-selection",
                 )?,
-                "mixed-unique" => self.mixed_unique_cycle(ctx, raw, self.clipboard_phase - 14621)?,
-                "mixed-replace" => self.mixed_replace_cycle(ctx, raw, self.clipboard_phase - 17577, name)?,
-                "group-feedback" => self.group_feedback_cycle(ctx, raw, self.clipboard_phase - 14452, "group-feedback.fm")?,
-                "selection-nested-boundary" => self.selection_nested_boundary_cycle(ctx, raw, self.clipboard_phase - 14412)?,
-                "selection-boundary" => self.selection_boundary_cycle(ctx, raw, self.clipboard_phase - 14283)?,
-                "library-starter" => self.library_starter_cycle(ctx, raw, self.clipboard_phase - 11458)?,
-                "library-replace-selection" => self.library_replace_selection_cycle(ctx, raw, self.clipboard_phase - 14541)?,
-                "library-nested" => self.library_nested_cycle(ctx, raw, self.clipboard_phase - 11410)?,
-                "library-hidden" => self.library_hidden_cycle(ctx, raw, self.clipboard_phase - 11269)?,
-                "library-unique" => self.library_unique_cycle(ctx, raw, self.clipboard_phase - 11242)?,
-                "library-insert" => self.library_insert_cycle(ctx, raw, self.clipboard_phase - 11208)?,
-                "library" => self.library_cycle(ctx, raw, self.clipboard_phase - 11175)?,
-                "tree-child" => self.tree_child_cycle(ctx, raw, self.clipboard_phase - 11101)?,
-                "tree-layer" => self.tree_layer_cycle(ctx, raw, self.clipboard_phase - 11025)?,
-                "selection-layer" => self.selection_layer_cycle(ctx, raw, self.clipboard_phase - 17660, name)?,
-                "mixed-layer" => self.mixed_layer_cycle(ctx, raw, self.clipboard_phase - 17753, name)?,
-                "reference-layer" => self.reference_layer_cycle(ctx, raw, self.clipboard_phase - 17854)?,
-                "section-layer" => self.section_layer_cycle(ctx, raw, self.clipboard_phase - 17948)?,
-                "layer-membership" => self.layer_membership_cycle(ctx, raw, self.clipboard_phase - 18040)?,
+                "mixed-unique" => self.mixed_unique_cycle(ctx, raw, step)?,
+                "mixed-replace" => self.mixed_replace_cycle(ctx, raw, step, name)?,
+                "group-feedback" => self.group_feedback_cycle(ctx, raw, step, "group-feedback.fm")?,
+                "selection-nested-boundary" => self.selection_nested_boundary_cycle(ctx, raw, step)?,
+                "selection-boundary" => self.selection_boundary_cycle(ctx, raw, step)?,
+                "library-starter" => self.library_starter_cycle(ctx, raw, step)?,
+                "library-replace-selection" => self.library_replace_selection_cycle(ctx, raw, step)?,
+                "library-nested" => self.library_nested_cycle(ctx, raw, step)?,
+                "library-hidden" => self.library_hidden_cycle(ctx, raw, step)?,
+                "library-unique" => self.library_unique_cycle(ctx, raw, step)?,
+                "library-insert" => self.library_insert_cycle(ctx, raw, step)?,
+                "library" => self.library_cycle(ctx, raw, step)?,
+                "tree-child" => self.tree_child_cycle(ctx, raw, step)?,
+                "tree-layer" => self.tree_layer_cycle(ctx, raw, step)?,
+                "selection-layer" => self.selection_layer_cycle(ctx, raw, step, name)?,
+                "mixed-layer" => self.mixed_layer_cycle(ctx, raw, step, name)?,
+                "reference-layer" => self.reference_layer_cycle(ctx, raw, step)?,
+                "section-layer" => self.section_layer_cycle(ctx, raw, step)?,
+                "layer-membership" => self.layer_membership_cycle(ctx, raw, step)?,
                 "member-layer" => {
-                    if !self.member_layer_cycle(ctx, raw, self.clipboard_phase - 18129)? {
+                    if !self.member_layer_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
-                "qt-sections" => self.qt_sections_cycle(ctx, raw, self.clipboard_phase - 18203)?,
-                "layer-folders" => self.layer_folders_cycle(ctx, raw, self.clipboard_phase - 18230)?,
-                "layer-filter" => self.layer_filter_cycle(ctx, raw, self.clipboard_phase - 18318)?,
-                "layer-print" => self.layer_print_cycle(ctx, raw, self.clipboard_phase - 18442)?,
-                "layer-template" => self.layer_template_cycle(ctx, raw, self.clipboard_phase - 18548)?,
-                "layer-new-hidden" => self.layer_new_hidden_cycle(ctx, raw, self.clipboard_phase - 18619)?,
-                "layer-merge" => self.layer_merge_cycle(ctx, raw, self.clipboard_phase - 18700)?,
-                "layer-bricks" => self.layer_bricks_cycle(ctx, raw, self.clipboard_phase - 18807)?,
-                "layer-brick-project" => self.layer_brick_project_cycle(ctx, raw, self.clipboard_phase - 18898)?,
-                "layer-opacity" => self.layer_opacity_cycle(ctx, raw, self.clipboard_phase - 18993)?,
-                "layer-pens" => self.layer_pens_cycle(ctx, raw, self.clipboard_phase - 19064)?,
+                "qt-sections" => self.qt_sections_cycle(ctx, raw, step)?,
+                "layer-folders" => self.layer_folders_cycle(ctx, raw, step)?,
+                "layer-filter" => self.layer_filter_cycle(ctx, raw, step)?,
+                "layer-print" => self.layer_print_cycle(ctx, raw, step)?,
+                "layer-template" => self.layer_template_cycle(ctx, raw, step)?,
+                "layer-new-hidden" => self.layer_new_hidden_cycle(ctx, raw, step)?,
+                "layer-merge" => self.layer_merge_cycle(ctx, raw, step)?,
+                "layer-bricks" => self.layer_bricks_cycle(ctx, raw, step)?,
+                "layer-brick-project" => self.layer_brick_project_cycle(ctx, raw, step)?,
+                "layer-opacity" => self.layer_opacity_cycle(ctx, raw, step)?,
+                "layer-pens" => self.layer_pens_cycle(ctx, raw, step)?,
                 "layer-legend" => {
-                    let step = self.clipboard_phase - 19184;
                     // egui fades the popup over UI time. Two spare frames can
                     // still be translucent on a fast adapter. Keep checking the
                     // original colors and let the existing wall-clock guard run.
@@ -4852,274 +4185,261 @@ impl Replay {
                     }
                     self.layer_legend_cycle(ctx, raw, step)?;
                 }
-                "tree-paint" => self.tree_paint_cycle(ctx, raw, self.clipboard_phase - 10972)?,
-                "tree-instances" => self.tree_instances_cycle(ctx, raw, self.clipboard_phase - 10929)?,
-                "tree-drop" => self.tree_drop_cycle(ctx, raw, self.clipboard_phase - 10865)?,
-                "tree-heading" => self.tree_heading_cycle(ctx, raw, self.clipboard_phase - 10831)?,
+                "tree-paint" => self.tree_paint_cycle(ctx, raw, step)?,
+                "tree-instances" => self.tree_instances_cycle(ctx, raw, step)?,
+                "tree-drop" => self.tree_drop_cycle(ctx, raw, step)?,
+                "tree-heading" => self.tree_heading_cycle(ctx, raw, step)?,
                 "owner-rims" | "nested-rims" | "mixed-rims" => {
-                    self.owner_rims_cycle(ctx, raw, self.clipboard_phase + 26 - end, name)?
+                    self.owner_rims_cycle(ctx, raw, step, name)?
                 }
-                "loose-rims" => self.loose_rims_cycle(ctx, raw, self.clipboard_phase - 10127)?,
+                "loose-rims" => self.loose_rims_cycle(ctx, raw, step)?,
                 "cut-curves" | "wrap-curves" => self.curve_family_cycle(
-                    ctx, raw, self.clipboard_phase - if name == "cut-curves" { 10055 } else { 10100 },
+                    ctx, raw, step,
                     name == "wrap-curves",
                 )?,
-                "transfer-twin" => self.transfer_twin_cycle(ctx, raw, self.clipboard_phase - 10022)?,
+                "transfer-twin" => self.transfer_twin_cycle(ctx, raw, step)?,
                 "transfer-child" | "transfer-curves" => self.transfer_child_cycle(
-                    ctx, raw, self.clipboard_phase + 38 - end, name == "transfer-curves",
+                    ctx, raw, step, name == "transfer-curves",
                 )?,
-                "oblique-child" => self.oblique_child_cycle(ctx, raw, self.clipboard_phase - 9909)?,
-                "child-values" => self.child_values_cycle(ctx, raw, self.clipboard_phase - 6656, "child-values.fm")?,
-                "multi-values" => self.multi_values_cycle(ctx, raw, self.clipboard_phase - 6715)?,
+                "oblique-child" => self.oblique_child_cycle(ctx, raw, step)?,
+                "child-values" => self.child_values_cycle(ctx, raw, step, "child-values.fm")?,
+                "multi-values" => self.multi_values_cycle(ctx, raw, step)?,
                 "aid-values" | "aid-weld" => {
-                    self.aid_values_cycle(ctx, raw, self.clipboard_phase + 68 - end, name)?
+                    self.aid_values_cycle(ctx, raw, step, name)?
                 }
-                "pane-fit" => self.pane_fit_cycle(ctx, raw, self.clipboard_phase - 6912)?,
+                "pane-fit" => self.pane_fit_cycle(ctx, raw, step)?,
                 "brick-honeycomb" | "brick-block" | "brick-aac" | "brick-hollow"
                 | "brick-perforated" | "brick-precast" => {
-                    let steps = if name == "brick-honeycomb" { 71 } else { 79 };
-                    self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
+                    self.brick_detail_cycle(ctx, raw, name, step)?
                 }
-                "reference-image" => self.reference_image_cycle(ctx, raw, self.clipboard_phase - 12277, "reference-image.fm")?,
-                "reference-move" => self.reference_move_cycle(ctx, raw, self.clipboard_phase - 12523)?,
-                "reference-opacity" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12402, false)?,
-                "reference-lock" => self.reference_lock_cycle(ctx, raw, self.clipboard_phase - 13006)?,
-                "reference-explode" => self.reference_explode_cycle(ctx, raw, self.clipboard_phase - 13120)?,
-                "reference-multi" => self.reference_multi_cycle(ctx, raw, self.clipboard_phase - 13507, "reference-multi.fm")?,
-                "model-insert" => self.model_insert_cycle(ctx, raw, self.clipboard_phase - 13947)?,
+                "reference-image" => self.reference_image_cycle(ctx, raw, step, "reference-image.fm")?,
+                "reference-move" => self.reference_move_cycle(ctx, raw, step)?,
+                "reference-opacity" => self.reference_property_cycle(ctx, raw, step, false)?,
+                "reference-lock" => self.reference_lock_cycle(ctx, raw, step)?,
+                "reference-explode" => self.reference_explode_cycle(ctx, raw, step)?,
+                "reference-multi" => self.reference_multi_cycle(ctx, raw, step, "reference-multi.fm")?,
+                "model-insert" => self.model_insert_cycle(ctx, raw, step)?,
                 "model-file" | "model-legacy" | "model-legacy-paint" | "model-picture" => {
-                    if !self.model_file_cycle(ctx, raw, self.clipboard_phase + 40 - end, name)? {
+                    if !self.model_file_cycle(ctx, raw, step, name)? {
                         return Ok(false);
                     }
                 }
                 "scale-figure" => {
-                    if !self.scale_figure_cycle(ctx,raw,self.clipboard_phase-13860)? {
+                    if !self.scale_figure_cycle(ctx,raw,step)? {
                         return Ok(false);
                     }
                 }
-                "face-me" => self.face_me_cycle(ctx, raw, self.clipboard_phase - 13789)?,
-                "reference-review" => self.reference_review_cycle(ctx, raw, self.clipboard_phase - 13657)?,
-                "reference-group" => self.reference_group_cycle(ctx, raw, self.clipboard_phase - 13373)?,
-                "reference-remove" => self.reference_remove_cycle(ctx, raw, self.clipboard_phase - 13240)?,
-                "reference-scale" => self.reference_scale_cycle(ctx, raw, self.clipboard_phase - 12876)?,
-                "reference-turn" => self.reference_turn_cycle(ctx, raw, self.clipboard_phase - 12745)?,
-                "reference-size" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12624, true)?,
-                "texture-pins" => self.texture_pins_cycle(ctx, raw, self.clipboard_phase - 12216)?,
-                "paint-sample" => self.paint_sample_cycle(ctx, raw, self.clipboard_phase - 12177)?,
-                "terrain-build" => self.terrain_build_cycle(ctx, raw, self.clipboard_phase - 12063)?,
-                "terrain-contour" => self.terrain_contour_cycle(ctx, raw, self.clipboard_phase - 11959)?,
-                "site-trace" => self.site_trace_cycle(ctx, raw, self.clipboard_phase - 11897)?,
+                "face-me" => self.face_me_cycle(ctx, raw, step)?,
+                "reference-review" => self.reference_review_cycle(ctx, raw, step)?,
+                "reference-group" => self.reference_group_cycle(ctx, raw, step)?,
+                "reference-remove" => self.reference_remove_cycle(ctx, raw, step)?,
+                "reference-scale" => self.reference_scale_cycle(ctx, raw, step)?,
+                "reference-turn" => self.reference_turn_cycle(ctx, raw, step)?,
+                "reference-size" => self.reference_property_cycle(ctx, raw, step, true)?,
+                "texture-pins" => self.texture_pins_cycle(ctx, raw, step)?,
+                "paint-sample" => self.paint_sample_cycle(ctx, raw, step)?,
+                "terrain-build" => self.terrain_build_cycle(ctx, raw, step)?,
+                "terrain-contour" => self.terrain_contour_cycle(ctx, raw, step)?,
+                "site-trace" => self.site_trace_cycle(ctx, raw, step)?,
                 "terrain-explode" | "solid-explode" => {
                     let terrain = name == "terrain-explode";
-                    let start = if terrain { 14651 } else { 14713 };
-                    if !self.special_explode_cycle(ctx, raw, self.clipboard_phase - start, terrain)? {
+                    if !self.special_explode_cycle(ctx, raw, step, terrain)? {
                         return Ok(false);
                     }
                 }
                 "terrain-brush" => {
-                    if !self.terrain_cycle(ctx, raw, self.clipboard_phase - 11810, None)? {
+                    if !self.terrain_cycle(ctx, raw, step, None)? {
                         return Ok(false);
                     }
                 }
                 "solid-transfer" | "solid-insert" | "terrain-transfer" | "terrain-insert" => {
-                    let length = if name.starts_with("terrain-") { 119 } else { 86 };
-                    if !self.container_transfer_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                    if !self.container_transfer_cycle(ctx, raw, step, name)? {
                         return Ok(false);
                     }
                 }
                 "terrain-copy" | "terrain-cut" | "terrain-delete" => {
-                    let length = match name {
-                        "terrain-copy" => 119,
-                        "terrain-cut" => 103,
-                        _ => 79,
-                    };
-                    if !self.terrain_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                    if !self.terrain_history_cycle(ctx, raw, step, name)? {
                         return Ok(false);
                     }
                 }
                 "solid-cut" | "solid-delete" => {
-                    let length = if name == "solid-cut" { 81 } else { 54 };
-                    if !self.solid_removal_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                    if !self.solid_removal_cycle(ctx, raw, step, name)? {
                         return Ok(false);
                     }
                 }
                 "solid-copy" | "solid-turn" | "solid-clipboard" => {
-                    if !self.solid_copy_cycle(ctx, raw, self.clipboard_phase + 81 - end, name)? {
+                    if !self.solid_copy_cycle(ctx, raw, step, name)? {
                         return Ok(false);
                     }
                 }
                 "solid-text" | "solid-mixed" => {
-                    let mixed = name == "solid-mixed";
-                    let start = if mixed { 12338 } else { 11758 };
-                    if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - start, name)? {
+                    if !self.solid_text_cycle(ctx, raw, step, name)? {
                         return Ok(false);
                     }
                 }
                 "annotation-values" | "leader-ime" => {
-                    let start = if name == "annotation-values" { 6855 } else { 11697 };
-                    self.annotation_values_cycle(ctx, raw, self.clipboard_phase - start, name)?
+                    self.annotation_values_cycle(ctx, raw, step, name)?
                 }
                 "brick-mixed" => {
-                    if !self.brick_mixed_cycle(ctx, raw, self.clipboard_phase - 6438)? {
+                    if !self.brick_mixed_cycle(ctx, raw, step)? {
                         return Ok(false);
                     }
                 }
-                "brick-bonds" => self.brick_bonds_cycle(ctx, raw, self.clipboard_phase - 6223)?,
-                "brick-size" => self.brick_size_cycle(ctx, raw, self.clipboard_phase - 5928)?,
-                "scale-values" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 5703, name)?,
+                "brick-bonds" => self.brick_bonds_cycle(ctx, raw, step)?,
+                "brick-size" => self.brick_size_cycle(ctx, raw, step)?,
+                "scale-values" => self.scale_values_cycle(ctx, raw, step, name)?,
                 "paper-hatch" | "aggregate-hatch" | "stone-hatch" | "grain-hatch" | "band-hatch" | "paving-hatch" | "landscape-hatch" | "model-hatch" | "timber-hatch" => {
-                    self.paper_hatch_cycle(ctx, raw, name, self.clipboard_phase + 50 - end)?
+                    self.paper_hatch_cycle(ctx, raw, name, step)?
                 }
-                "scale-instance" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 7576, name)?,
-                "nested-review" => self.nested_review_cycle(ctx, raw, self.clipboard_phase - 9706, "nested-review.fm")?,
-                "mixed-review" => self.mixed_review_cycle(ctx, raw, self.clipboard_phase - 9753, "mixed-review.fm")?,
-                "guide-scale" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 9651, name)?,
+                "scale-instance" => self.scale_values_cycle(ctx, raw, step, name)?,
+                "nested-review" => self.nested_review_cycle(ctx, raw, step, "nested-review.fm")?,
+                "mixed-review" => self.mixed_review_cycle(ctx, raw, step, "mixed-review.fm")?,
+                "guide-scale" => self.scale_values_cycle(ctx, raw, step, name)?,
                 "line-continue" => {
-                    self.line_continue_cycle(ctx, raw, self.clipboard_phase - 5653)?
+                    self.line_continue_cycle(ctx, raw, step)?
                 }
                 "family-division" => {
-                    self.family_division_cycle(ctx, raw, self.clipboard_phase - 5596)?
+                    self.family_division_cycle(ctx, raw, step)?
                 }
-                "trace-soft" => self.trace_soft_cycle(ctx, raw, self.clipboard_phase - 5542)?,
+                "trace-soft" => self.trace_soft_cycle(ctx, raw, step)?,
                 "division-values" => {
-                    self.division_values_cycle(ctx, raw, self.clipboard_phase - 5492)?
+                    self.division_values_cycle(ctx, raw, step)?
                 }
                 "joined-line-values" => {
-                    self.joined_line_values_cycle(ctx, raw, self.clipboard_phase - 5458)?
+                    self.joined_line_values_cycle(ctx, raw, step)?
                 }
                 "box-switch" => {
-                    self.box_switch_cycle(ctx, raw, self.clipboard_phase - 5406)?
+                    self.box_switch_cycle(ctx, raw, step)?
                 }
                 "section-defaults" => {
-                    self.section_defaults_cycle(ctx, raw, self.clipboard_phase - 5361)?
+                    self.section_defaults_cycle(ctx, raw, step)?
                 }
                 "section-style" => {
-                    self.section_style_cycle(ctx, raw, self.clipboard_phase - 5312)?
+                    self.section_style_cycle(ctx, raw, step)?
                 }
                 "section-menu" => {
-                    self.section_menu_cycle(ctx, raw, self.clipboard_phase - 5211)?
+                    self.section_menu_cycle(ctx, raw, step)?
                 }
                 "box-motion" => {
-                    self.box_motion_cycle(ctx, raw, self.clipboard_phase - 5148)?
+                    self.box_motion_cycle(ctx, raw, step)?
                 }
                 "section-motion" => {
-                    self.section_motion_cycle(ctx, raw, self.clipboard_phase - 5093)?
+                    self.section_motion_cycle(ctx, raw, step)?
                 }
                 "mixed-preview" => {
-                    self.mixed_preview_cycle(ctx, raw, self.clipboard_phase - 5050, "mixed-preview.fm")?
+                    self.mixed_preview_cycle(ctx, raw, step, "mixed-preview.fm")?
                 }
                 "follow-bend" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4983, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "follow-panel" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4919, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "angled-sphere" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4829, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "circle-pull" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4766, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "circle-rejoin" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4711, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "circle-parts" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4671, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "wire-sphere" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4581, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "crossed-circles" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4510, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "equator" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4459, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "torus" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4388, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "revolve" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4268, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "follow-arc" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4150, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-across-copy" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4061, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-across" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3919, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-scope-terrace" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3804, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-holes" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3649, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-boundary" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3596, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-junction" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3540, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-legacy" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3470, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-contact" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 3384, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
                 "arc-scope-fillet" => {
-                    self.arc_fillet_cycle(ctx, raw, self.clipboard_phase - 3275, name)?
+                    self.arc_fillet_cycle(ctx, raw, step, name)?
                 }
                 "arc-partition" => {
-                    self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 2349, name)?
+                    self.arc_partition_cycle(ctx, raw, step, name)?
                 }
-                "arc-wire" => self.arc_wire_cycle(ctx, raw, self.clipboard_phase - 2271)?,
-                "arc-tangent" => self.arc_tangent_cycle(ctx, raw, self.clipboard_phase - 2210)?,
-                "arc-values" => self.arc_values_cycle(ctx, raw, self.clipboard_phase - 2145)?,
-                "pull-values" => self.pull_values_cycle(ctx, raw, self.clipboard_phase - 2082)?,
-                "line-color" => self.line_color_cycle(ctx, raw, self.clipboard_phase - 8304)?,
-                "model-lines" => self.model_lines_cycle(ctx, raw, self.clipboard_phase - 8273)?,
-                "lin-import" => self.lin_cycle(ctx, raw, self.clipboard_phase - 8223, false)?,
-                "layer-order" => self.layer_order_cycle(ctx, raw, self.clipboard_phase - 8603)?,
-                "layer-rename" => self.layer_rename_cycle(ctx, raw, self.clipboard_phase - 8652)?,
-                "layer-active" => self.layer_active_cycle(ctx, raw, self.clipboard_phase - 8703)?,
-                "guide-array" => self.guide_array_cycle(ctx, raw, self.clipboard_phase - 8749)?,
-                "move-base" => self.move_base_cycle(ctx, raw, self.clipboard_phase - 9046)?,
-                "weld-paste" => self.welded_paste_cycle(ctx, raw, self.clipboard_phase - 8992)?,
+                "arc-wire" => self.arc_wire_cycle(ctx, raw, step)?,
+                "arc-tangent" => self.arc_tangent_cycle(ctx, raw, step)?,
+                "arc-values" => self.arc_values_cycle(ctx, raw, step)?,
+                "pull-values" => self.pull_values_cycle(ctx, raw, step)?,
+                "line-color" => self.line_color_cycle(ctx, raw, step)?,
+                "model-lines" => self.model_lines_cycle(ctx, raw, step)?,
+                "lin-import" => self.lin_cycle(ctx, raw, step, false)?,
+                "layer-order" => self.layer_order_cycle(ctx, raw, step)?,
+                "layer-rename" => self.layer_rename_cycle(ctx, raw, step)?,
+                "layer-active" => self.layer_active_cycle(ctx, raw, step)?,
+                "guide-array" => self.guide_array_cycle(ctx, raw, step)?,
+                "move-base" => self.move_base_cycle(ctx, raw, step)?,
+                "weld-paste" => self.welded_paste_cycle(ctx, raw, step)?,
                 "sequence" => {
-                    if !self.sequence_cycle(ctx, raw, self.clipboard_phase - 9510)? {
+                    if !self.sequence_cycle(ctx, raw, step)? {
                         self.skip = 1;
                         return Ok(false);
                     }
                 }
-                "fold-turn" => self.fold_turn_cycle(ctx, raw, self.clipboard_phase - 9446, false)?,
-                "turn-flat" => self.fold_turn_cycle(ctx, raw, self.clipboard_phase - 9478, true)?,
-                "fold-box" => self.fold_box_cycle(ctx, raw, self.clipboard_phase - 9416)?,
-                "fold-move" => self.fold_move_cycle(ctx, raw, self.clipboard_phase - 9378)?,
+                "fold-turn" => self.fold_turn_cycle(ctx, raw, step, false)?,
+                "turn-flat" => self.fold_turn_cycle(ctx, raw, step, true)?,
+                "fold-box" => self.fold_box_cycle(ctx, raw, step)?,
+                "fold-move" => self.fold_move_cycle(ctx, raw, step)?,
                 "focus-return" | "pointer-return" => {
-                    let start = if name == "focus-return" { 9362 } else { 11681 };
-                    self.focus_return_cycle(ctx, raw, self.clipboard_phase - start, name)?
+                    self.focus_return_cycle(ctx, raw, step, name)?
                 }
-                "zoom-lens" => self.zoom_lens_cycle(ctx, raw, self.clipboard_phase - 9336)?,
-                "family-turn" => self.family_turn_cycle(ctx, raw, self.clipboard_phase - 9305)?,
-                "direct-turn" => self.direct_turn_cycle(ctx, raw, self.clipboard_phase - 9276)?,
-                "child-turn" => self.child_turn_cycle(ctx, raw, self.clipboard_phase - 9239)?,
-                "move-turn" => self.move_turn_cycle(ctx, raw, self.clipboard_phase - 9204)?,
-                "move-coordinates" => self.move_coordinates_cycle(ctx, raw, self.clipboard_phase - 9084)?,
+                "zoom-lens" => self.zoom_lens_cycle(ctx, raw, step)?,
+                "family-turn" => self.family_turn_cycle(ctx, raw, step)?,
+                "direct-turn" => self.direct_turn_cycle(ctx, raw, step)?,
+                "child-turn" => self.child_turn_cycle(ctx, raw, step)?,
+                "move-turn" => self.move_turn_cycle(ctx, raw, step)?,
+                "move-coordinates" => self.move_coordinates_cycle(ctx, raw, step)?,
                 "weld-scope" | "weld-family" => {
-                    self.welded_scope_cycle(ctx, raw, name, self.clipboard_phase + 50 - end)?
+                    self.welded_scope_cycle(ctx, raw, name, step)?
                 }
                 "weld-selection" | "weld-bridge" | "weld-reverse" => {
-                    self.welded_selection_cycle(ctx, raw, name, self.clipboard_phase + 36 - end)?
+                    self.welded_selection_cycle(ctx, raw, name, step)?
                 }
-                "layer-isolation" => self.layer_isolation_cycle(ctx, raw, self.clipboard_phase - 8524)?,
-                "layer-rows" => self.layer_rows_cycle(ctx, raw, self.clipboard_phase - 8466)?,
-                "line-remove" => self.remove_line_cycle(ctx, raw, self.clipboard_phase - 8406)?,
-                "line-text" => self.lin_cycle(ctx, raw, self.clipboard_phase - 8352, true)?,
-                "layer-lines" => self.layer_line_cycle(ctx, raw, self.clipboard_phase - 8188)?,
+                "layer-isolation" => self.layer_isolation_cycle(ctx, raw, step)?,
+                "layer-rows" => self.layer_rows_cycle(ctx, raw, step)?,
+                "line-remove" => self.remove_line_cycle(ctx, raw, step)?,
+                "line-text" => self.lin_cycle(ctx, raw, step, true)?,
+                "layer-lines" => self.layer_line_cycle(ctx, raw, step)?,
                 "pat-import" => {
-                    let n = self.clipboard_phase - 8130;
+                    let n = step;
                     match n {
                         7..=9 => {
                             if n == 7 {
@@ -5156,13 +4476,13 @@ impl Replay {
                     }
                 }
                 "value-readout" | "calculation" => {
-                    self.value_readout_cycle(ctx, raw, self.clipboard_phase + 55 - end, name)?
+                    self.value_readout_cycle(ctx, raw, step, name)?
                 }
-                "drawing-values" => self.drawing_values_cycle(ctx, raw, self.clipboard_phase - 1981)?,
-                "profile-values" => self.profile_values_cycle(ctx, raw, self.clipboard_phase - 1911)?,
-                "shape-axes" => self.shape_axes_cycle(ctx, raw, self.clipboard_phase - 1860)?,
+                "drawing-values" => self.drawing_values_cycle(ctx, raw, step)?,
+                "profile-values" => self.profile_values_cycle(ctx, raw, step)?,
+                "shape-axes" => self.shape_axes_cycle(ctx, raw, step)?,
                 "tape-axes" => {
-                    let n = self.clipboard_phase - 1774;
+                    let n = step;
                     if n == 6 {
                         // Two complete Ctrl taps switch Lines -> Points -> Measure.
                         let id = egui::Id::new("qa-tape-mode");
@@ -5178,357 +4498,24 @@ impl Replay {
                     }
                     self.tape_axes_cycle(ctx, raw, n)?;
                 }
-                "move-axes" => self.move_axes_cycle(ctx, raw, self.clipboard_phase - 1736)?,
-                "line-align" => self.line_align_cycle(ctx, raw, self.clipboard_phase - 1641)?,
-                "line-points" => self.line_points_cycle(ctx, raw, self.clipboard_phase - 1577)?,
-                "line-lock" => self.line_lock_cycle(ctx, raw, self.clipboard_phase - 1526)?,
+                "move-axes" => self.move_axes_cycle(ctx, raw, step)?,
+                "line-align" => self.line_align_cycle(ctx, raw, step)?,
+                "line-points" => self.line_points_cycle(ctx, raw, step)?,
+                "line-lock" => self.line_lock_cycle(ctx, raw, step)?,
                 "line-inference" => {
-                    self.line_inference_cycle(ctx, raw, self.clipboard_phase - 1483)?
+                    self.line_inference_cycle(ctx, raw, step)?
                 }
-                "crossing" => self.crossing_cycle(ctx, raw, self.clipboard_phase - 1433)?,
-                _ => self.clipboard_cycle(ctx, raw)?,
+                "crossing" => self.crossing_cycle(ctx, raw, step)?,
+                _ if matches!(name, "clipboard" | "scenes" | "visibility")
+                    || name.starts_with("clipboard-") =>
+                {
+                    // These cases manage their own waits and frame spacing.
+                    self.clipboard_cycle(ctx, raw)?;
+                    auto_advance = false;
+                }
+                _ => return Err(format!("No replay driver for {name}")),
             }
-            if matches!(
-                name,
-                "qt-scenes"
-                    | "group-display"
-                    | "save-history"
-                    | "document-units"
-                    | "dimension-style"
-                    | "dimension-pull"
-                    | "crossing"
-                    | "line-inference"
-                    | "line-lock"
-                    | "line-points"
-                    | "line-align"
-                    | "move-axes"
-                    | "tape-axes"
-                    | "shape-axes"
-                    | "profile-values"
-                    | "drawing-values"
-                    | "value-readout"
-                    | "pull-values"
-                    | "arc-values"
-                    | "arc-tangent"
-                    | "arc-wire"
-                    | "arc-partition"
-                    | "arc-fillet"
-                    | "arc-enlarge"
-                    | "arc-series"
-                    | "arc-pull"
-                    | "arc-copy"
-                    | "arc-edit"
-                    | "arc-scope"
-                    | "arc-scope-pull"
-                    | "arc-bridge"
-                    | "arc-scope-draw"
-                    | "arc-scope-fillet"
-                    | "arc-contact"
-                    | "arc-legacy"
-                    | "arc-junction"
-                    | "arc-boundary"
-                    | "arc-holes"
-                    | "arc-terrace"
-                    | "arc-scope-terrace"
-                    | "arc-across"
-                    | "arc-across-edit"
-                    | "arc-across-copy"
-                    | "follow-arc"
-                    | "revolve"
-                    | "sphere"
-                    | "torus"
-                    | "equator"
-                    | "crossed-circles"
-                    | "wire-sphere"
-                    | "circle-parts"
-                    | "circle-rejoin"
-                    | "circle-pull"
-                    | "angled-sphere"
-                    | "follow-panel"
-                    | "follow-bend"
-                    | "mixed-preview"
-                    | "guide-array"
-                    | "weld-selection"
-                    | "weld-bridge"
-                    | "weld-reverse"
-                    | "weld-scope"
-                    | "weld-family"
-                    | "weld-paste"
-                    | "move-base"
-                    | "move-coordinates"
-                    | "motion-coordinates"
-                    | "move-turn"
-                    | "child-turn"
-                    | "direct-turn"
-                    | "family-turn"
-                    | "zoom-lens"
-                    | "focus-return"
-                    | "pointer-return"
-                    | "fold-move"
-                    | "fold-box"
-                    | "fold-turn"
-                    | "turn-flat"
-                    | "sequence"
-                    | "section-motion"
-                    | "box-motion"
-                    | "section-menu"
-                    | "section-style"
-                    | "section-defaults"
-                    | "box-switch"
-                    | "joined-line-values"
-                    | "division-values"
-                    | "trace-soft"
-                    | "family-division"
-                    | "line-continue"
-                    | "scale-values"
-                    | "layer-hatch"
-                    | "brick-size"
-                    | "wall-brick"
-                    | "brick-joints"
-                    | "brick-bonds"
-                    | "brick-english"
-                    | "brick-mixed"
-                    | "copy-values"
-                    | "motion-values"
-                    | "child-values"
-                    | "multi-values"
-                    | "aid-values"
-                    | "annotation-values"
-                    | "leader-ime"
-                    | "solid-text"
-                    | "terrain-brush"
-                    | "site-trace"
-                    | "terrain-contour"
-                    | "terrain-build"
-                    | "paint-sample"
-                    | "texture-pins"
-                    | "reference-image"
-                    | "solid-mixed"
-                    | "reference-opacity"
-                    | "reference-move"
-                    | "reference-size"
-                    | "reference-turn"
-                    | "reference-scale"
-                    | "reference-lock"
-                    | "reference-explode"
-                    | "reference-remove"
-                    | "reference-group"
-                    | "reference-multi"
-                    | "reference-review"
-                    | "face-me"
-                    | "scale-figure"
-                    | "model-insert"
-                    | "model-file"
-                    | "model-legacy"
-                    | "model-legacy-paint"
-                    | "model-picture"
-                    | "pane-fit"
-                    | "brick-honeycomb"
-                    | "brick-block"
-                    | "brick-aac"
-                    | "brick-hollow"
-                    | "brick-perforated"
-                    | "brick-precast"
-                    | "hinge"
-                    | "hinge-continue"
-                    | "guide-weld"
-                    | "guide-scale"
-                    | "nested-review"
-                    | "mixed-review"
-                    | "weld-group"
-                    | "aid-weld"
-                    | "oblique-child"
-                    | "transfer-child"
-                    | "transfer-curves"
-                    | "transfer-twin"
-                    | "cut-curves"
-                    | "wrap-curves"
-                    | "loose-rims"
-                    | "owner-rims"
-                    | "nested-rims"
-                    | "mixed-rims"
-                    | "earlier-rims"
-                    | "near-panel"
-                    | "front-wire"
-                    | "tree-move"
-                    | "tree-visibility"
-                    | "box-extend"
-                    | "tree-keys"
-                    | "tree-range"
-                    | "tree-filter"
-                    | "tree-order"
-                    | "tree-branch"
-                    | "tree-lock"
-                    | "tree-isolate"
-                    | "tree-flags"
-                    | "tree-heading"
-                    | "tree-drop"
-                    | "tree-instances"
-                    | "tree-paint"
-                    | "tree-layer"
-                    | "tree-child"
-                    | "library"
-                    | "library-insert"
-                    | "library-unique"
-                    | "library-hidden"
-                    | "library-replace"
-                    | "library-kept"
-                    | "library-rims"
-                    | "library-nested"
-                    | "library-replace-selection"
-                    | "mixed-unique"
-                    | "group-undo-move"
-                    | "group-explode-selection"
-                    | "component-undo-selection"
-                    | "delete-undo-face"
-                    | "delete-undo-edge"
-                    | "weld-history"
-                    | "guide-history-array"
-                    | "guide-history-weld"
-                    | "guide-history-delete"
-                    | "guide-group-history"
-                    | "guide-component-history"
-                    | "guide-clipboard-copy"
-                    | "guide-clipboard-cut"
-                    | "annotation-clipboard-copy"
-                    | "annotation-clipboard-cut"
-                    | "annotation-group-history"
-                    | "annotation-component-history"
-                    | "annotation-move-copy"
-                    | "annotation-move-array"
-                    | "annotation-rotate-copy"
-                    | "annotation-rotate-array"
-                    | "annotation-explode-history"
-                    | "annotation-explode-separated"
-                    | "annotation-unique-history"
-                    | "annotation-unique-vertex"
-                    | "mixed-replace"
-                    | "selection-layer"
-                    | "mixed-layer"
-                    | "reference-layer"
-                    | "section-layer"
-                    | "layer-membership"
-                    | "member-layer"
-                    | "qt-sections"
-                    | "layer-folders"
-                    | "layer-filter"
-                    | "layer-print"
-                    | "layer-template"
-                    | "layer-new-hidden"
-                    | "layer-merge"
-                    | "layer-bricks"
-                    | "layer-brick-project"
-                    | "layer-opacity"
-                    | "layer-pens"
-                    | "layer-legend"
-                    | "group-delete-history"
-                    | "instance-cut-history"
-                    | "child-copy-history"
-                    | "child-turn-history"
-                    | "child-mixed-history"
-                    | "terrain-explode"
-                    | "solid-explode"
-                    | "solid-copy"
-                    | "solid-turn"
-                    | "solid-clipboard"
-                    | "hover-delete"
-                    | "hover-delete-priority"
-                    | "hover-delete-group"
-                    | "solid-cut"
-                    | "solid-delete"
-                    | "terrain-copy"
-                    | "terrain-cut"
-                    | "terrain-delete"
-                    | "solid-transfer"
-                    | "solid-insert"
-                    | "terrain-transfer"
-                    | "terrain-insert"
-                    | "library-starter"
-                    | "library-bench"
-                    | "library-bench-unique"
-                    | "library-bench-nested"
-                    | "selection-boundary"
-                    | "selection-nested-boundary"
-                    | "group-feedback"
-                    | "selection-endpoint"
-                    | "selection-copy-endpoint"
-                    | "endpoint-group"
-                    | "member-component"
-                    | "member-unique"
-                    | "selection-feedback"
-                    | "transform-context"
-                    | "member-unique-mixed"
-                    | "member-unique-many"
-                    | "enter-mixed"
-                    | "explode-mixed"
-                    | "unlock-context"
-                    | "lock-mixed"
-                    | "align-face"
-                    | "soften-faces"
-                    | "show-edge"
-                    | "explode-many"
-                    | "unique-container"
-                    | "explode-complete"
-                    | "fit-reference"
-                    | "cut-corner"
-                    | "member-corner"
-                    | "rotated-values"
-                    | "rotated-front"
-                    | "rotated-inset"
-                    | "rotated-scope"
-                    | "rotated-lock"
-                    | "rotated-border"
-                    | "rotated-axes"
-                    | "rotated-placed"
-                    | "rotated-alt"
-                    | "mixed-many"
-                    | "mixed-corner"
-                    | "mixed-instance"
-                    | "mixed-families"
-                    | "mixed-nested"
-                    | "unique-shell"
-                    | "release-shell"
-                    | "wrap-shell"
-                    | "cabinet-task"
-                    | "plate-task"
-                    | "array-task"
-                    | "furniture-task"
-                    | "roof-task"
-                    | "appearance"
-                    | "ui-states"
-                    | "release-copy"
-                    | "parts-panel"
-                    | "split-parts"
-                    | "part-skins"
-                    | "brick-scale"
-                    | "guide-group"
-                    | "weld-multi"
-                    | "weld-values"
-                    | "weld-turn"
-                    | "scale-instance"
-                    | "paper-hatch"
-                    | "aggregate-hatch"
-                    | "stone-hatch"
-                    | "grain-hatch"
-                    | "band-hatch"
-                    | "paving-hatch"
-                    | "landscape-hatch"
-                    | "model-hatch"
-                    | "timber-hatch"
-                    | "pat-import"
-                    | "layer-lines"
-                    | "lin-import"
-                    | "model-lines"
-                    | "line-color"
-                    | "line-text"
-                    | "line-remove"
-                    | "layer-rows"
-                    | "layer-isolation"
-                    | "layer-order"
-                    | "layer-rename"
-                    | "layer-active"
-                    | "calculation"
-            ) {
+            if auto_advance {
                 self.clipboard_phase += 1;
                 // Keep Shift held across keystrokes. Do not pad component
                 // clicks with idle frames that can outlast the double-click

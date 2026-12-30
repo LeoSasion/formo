@@ -84,12 +84,7 @@ impl Replay {
         let disabled = egui::Id::new("qa-unique-disabled");
         let id = egui::Id::new(FILE);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("unique-container-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "unique-container");
         let remember = |label: &str, v: Value| {
             ctx.data_mut(|d| d.insert_temp(id.with(label), v));
         };

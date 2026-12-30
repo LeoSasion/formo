@@ -21,7 +21,8 @@
 
 ```powershell
 cargo build --locked --release --manifest-path rust/Cargo.toml -p formo_model_info --target wasm32-unknown-unknown
-$env:FORMO_INFO_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm).Path
+$cargoTarget = (cargo metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json).target_directory
+$env:FORMO_INFO_WASM = (Resolve-Path -LiteralPath "$cargoTarget/wasm32-unknown-unknown/release/formo_model_info.wasm").Path
 $env:FORMO_LIFECYCLE_LOG = Join-Path $env:TEMP ("formo-lifecycle-" + [guid]::NewGuid() + ".jsonl")
 cargo test --release --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test lifecycle -- --ignored --test-threads=1
 ```

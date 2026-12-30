@@ -2,13 +2,16 @@
 
 [中文](../../desktop-interaction-audit.md) · [Desktop guide](rust-standalone.md) · [Earlier checks](../../rust-stage-review.md)
 
-Base revision `53a04019` plus local changes. User requests take precedence for vertex picks, direct M moves, rectangle framing and view cube pivots. Qt evidence comes from `4e85845f`, the parent of `400d6bda` and the Python files in this tree. See the Windows desktop references for [selection](https://help.sketchup.com/en/sketchup/selecting-geometry), [moving](https://help.sketchup.com/en/sketchup/moving-entities-around) and [navigation](https://help.sketchup.com/en/sketchup/viewing-model).
+These results apply to the builds under test. The [standalone guide](rust-standalone.md) identifies the released revision and outstanding checks. Links under `D:/formo-validation-9e7c13bc/` locate evidence on the original test machine. Those logs and screenshots are outside the repository.
+
+The initial comparison used `53a04019` plus local changes. User requests take precedence for vertex picks, direct M moves, rectangle framing and view cube pivots. Qt evidence comes from `4e85845f`, the parent of `400d6bda` and the Python files in this tree. See the Windows desktop references for [selection](https://help.sketchup.com/en/sketchup/selecting-geometry), [moving](https://help.sketchup.com/en/sketchup/moving-entities-around) and [navigation](https://help.sketchup.com/en/sketchup/viewing-model).
 
 Source paths below are relative to `rust/formo_workbench/src`. Input tests inject egui events without a window. Offscreen tests compare GPU pixels. Window replay injects egui events inside a native Windows client. Ordinary desktop input, replay, offscreen and headless evidence are separate. Local development builds only.
 
-## Current Goal · Eight modeling tasks
+<a id="current-goal--eight-modeling-tasks"></a>
+## Eight modeling tasks
 
-**Accepted 8/8**. The latest scope is limited to the eight workflows below. Reuse valid input evidence. A kernel test, windowless event test, menu check or prepared model alone does not establish a workflow. Windows desktop replay injects input into the native workbench. Manual mouse and clean-system results are separate.
+**Windows desktop replay passed 8/8** for the following modeling workflows. A kernel test, windowless event test, menu check or prepared model alone does not establish a workflow. Windows desktop replay injects input into the native workbench. Manual mouse and clean-system results are separate.
 
 |No.|Task|Status|Evidence and next step|
 |---|---|---|---|
@@ -25,7 +28,59 @@ Source paths below are relative to `rust/formo_workbench/src`. Input tests injec
 
 [Openings](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021831/log.txt) · [Slats](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021717/log.txt) · [Furniture and resume](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021754/log.txt) · [Roof](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021739/log.txt) · [Cabinet](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/log.txt) · [Plate](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/log.txt)
 
-## 2026-12-30 · Review of pending changes
+<a id="interaction-71574b9f"></a>
+## 2026-12-30 · Layer updates, direction locks and single-step commands
+
+The workbench checks visibility by layer name only when recalling a service scene. An addition, removal or reorder alone does not mark a visibility change. The native workbench still uses document history to track unsaved edits. With a direction lock, Line and Move scan the segments once and preserve the priority of endpoints, intersections and projected references. Face hits still work with wire snapping off. The 31 single-step edits in metres share a request constructor. The caller still supplies the session, grants and edit scope.
+
+Headless CPU comparisons used the working tree at the start of this round and the fastest complete sample of 36 per case and build. Applying two selection snapshots to an empty model with 3,072 layers took 0.211 ms, down from 21.500 ms. For 20 direction-locked picks over 16,384 rectangles with default snapping, Line went from 79.379 to 76.076 ms and Move from 80.839 to 76.351 ms. These timings exclude rendering and disk I/O. The layer panel painting and multi-object move experiments each slowed a comparison case, so both kept their original implementations.
+
+Both builds passed the same 52 incremental suites and 76 modeling steps in the same order on Windows DX12 in the background. Geometry, references and dimension bindings matched after reopening 61 pairs of FM files. Of 118 screenshot pairs, 102 were byte-identical, two differed only in object IDs and 14 showed small color differences. These runs used automated input. Manual input and clean-system tests remain separate. The validation machine holds `flow-71574b9f/report.md`.
+
+<a id="transactions-71574b9f"></a>
+## 2026-12-30 · Workbench transactions and replay screenshots
+
+Fifteen native gesture calls share a transaction entry point. Each caller supplies its grants and cancellation state. Cutting or deleting a reviewed selection rechecks the scope and commits under one project lock. Undo and redo share the same scene data swap.
+
+In 14 suites, replay waits for the requested screenshot before moving on or closing the project. Both builds ran the same 34 suites. All 45 FM pairs matched after reopening. In the older run two roof screenshots showed the next tool and three undo screenshots missed the enabled Redo button. All five matched the intended steps in the new run. A separate headless comparison matched 336 pairs across seven panels. Join Segments covered the empty preview and counts only.
+
+The full Windows DX12 background replay passed 346/346 suites. Geometry and dimension bindings matched the previous full run across 453 FM pairs. This was automated input. Manual mouse and keyboard use and a clean installation remain untested here. See `simplify-71574b9f/report.md` on the validation machine.
+
+<a id="perf-71574b9f"></a>
+## 2026-12-30 · Outliner, material palette and repeated primitives
+
+Baseline `71574b9f`. Clipped rows keep keyboard focus, drag targets and accessibility information while the outliner only paints visible content. The palette requests a texture when its tile comes into view. Within one drawing, identical compact rectangles or boxes can reuse local wire geometry and triangle indices. Object identity, materials, dimension bindings, placement and permission checks remain independent.
+
+| One complete sample | Samples per build | Baseline ms | Candidate ms |
+| --- | ---: | ---: | ---: |
+| One frame of the expanded outliner in a named project, all 4,096 groups selected | 36 | 32.60 | 14.67 |
+| Three frames of a palette with 1,024 solid colors, including translucent swatches | 36 | 3.72 | 1.86 |
+| Three FM reads, checks and first drawings of 4,096 independent boxes in four sizes | 72 | 136.96 | 106.43 |
+| Twelve single-object moves with a refresh after each move in the same project | 72 | 40.17 | 23.75 |
+
+Each time is the fastest complete CPU sample from the corresponding isolated release build. Panel tests used a 1440 × 1024 egui viewport and three warm-up frames. The outliner test set a document name and checked the text and positions of seven visible rows. The 0.45 ms result in the next section used an inspector with an empty document name, which skipped the outliner list. The two results are not directly comparable. With only eight materials the best sample was slightly faster but the median was slower, so a consistent gain remains unproven.
+
+Drawing tests read identical FM bytes from memory. A second model used 4,096 distinct sizes. Checks after moves and reopening covered world coordinates, edge order, triangles and file contents. The edge-picking candidate took 0.17% longer in the 16-object control. We kept the original implementation and counted zero savings.
+
+Regression tests covered scrolling to the last row, extending a selection across screens and revealing part of a texture swatch. In background replay, requests for an attachment, extension folder or video export location cancel without opening a separate system dialog when no path is supplied. The ordinary desktop keeps its system file chooser.
+
+The core passed 1,186 tests and the workbench passed 1,858. Both kernels read the same 964 input files, including repeated scenarios across replay runs. Re-exported FM bytes and all checked drawing data matched for each input. Boundary fixtures covered 63, 64 and 65 distinct sizes in four creation orders. The two full replays produced 453 FM files each. All 46 dimensions and 84 bound endpoints matched on reopening.
+
+On Windows DX12 with an NVIDIA RTX PRO 6000 Blackwell, 31 selected suites passed, followed by all 346 named suites and the final modeling sequence. Image review showed that a project could close before its screenshot returned. A replay-only fix waits for the matching readback in the cabinet, perforated plate and four grouping suites. Two serial reruns of those six suites produced 106 images with the expected project title and viewport content. All 31,703 foreground samples across the four runs identified another process, with no unknown samples. These were background runs with injected events. Physical mouse input and a clean Windows installation still need separate checks. The local build and evidence are indexed in `opt-71574b9f/report.md`.
+
+<a id="review-22054cb0"></a>
+## 2026-12-30 · Multiple selection, box selection and replay
+
+Local changes on `22054cb0` reuse the native object index for multiple selections. A leftward drag accepts an object on the first crossing hit. A rightward drag excludes it on the first point outside the box. Checks covered hidden selections, duplicate IDs, properties after placement updates and result order for crossing and containment.
+
+With 4,096 groups selected and three warm-up frames, building one inspector frame took 0.45 ms, down from 33.47 ms. Each value is the fastest of nine whole samples.
+
+The replay driver now shares a single suite order and frame schedule. On Windows DX12 with an NVIDIA RTX PRO 6000 Blackwell, 22 selected suites passed, followed by all 346 named suites and the final modeling workflow. After a replay-only change to step numbers and expected errors, all nine affected suites passed again. These runs overlap.
+
+Each run used a single background client with injected events. No foreground sample identified the replay window. Windows returned no foreground process for 7 of 35,321 samples. Physical mouse input and a clean Windows installation need separate checks. The original test machine retains builds, screenshots, timings and logs indexed by `governance-22054cb0/report.md`.
+
+<a id="2026-12-30--review-of-pending-changes"></a>
+## 2026-12-30 · Pre-merge review
 
 The starting point was `aa8d41f8` plus the [342 files under review](D:/formo-validation-9e7c13bc/review-20261229-1354/files.csv). The [report](D:/formo-validation-9e7c13bc/review-20261229-1354/review.md) lists 28 findings in tables and a separate shared build risk. These fixes stay within the eight workflows. Related checks are grouped below. See the [local results for each finding](D:/formo-validation-9e7c13bc/fixes-20261230-0349/checks.md).
 
@@ -825,7 +880,7 @@ Try `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M286-20261225-012502/form
 - M284. As in tools/terrain.py _vertical_plane, intersect the ray with the vertical plane facing the camera. Horizontal movement changed a 750 mm rise to about 787 mm. Three positions on that plane now agree. Top and bottom views retain the pick and prompt for orbit or typed input. Native Deform uses signed rise. Stamp and Set height keep absolute elevation, while Qt Stamp used rise relative to the footprint. The value field and preview show signed dimensions or height in document units. Preview and cancel leave history intact.
 - Regular M284 window os-input-20261225-011422. F3 search, 1 m radius, two front-view clicks, undo, redo and save. Eleven of 35 points changed and the peak rose from 0.600 m to about 0.796 m. A second click in plan did not commit. Esc cancelled. A 3 m profile between edge midpoints kept the terrain ID and mesh intact after saving.
 - M285. In plan the ring disappeared after picking a center. Tested the 64-segment ring and empty rise field, then restored the marker. Regular window os-input-20261225-011852 reopened the profile and showed the 1 m ring and center. After Esc, exported track285.csv via Save As. Both regular windows used DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition. Stamp, Drape and Set height still await ordinary window input.
-- M286. At 0, 1, 2 and 3 m the regular window CSV gives elevations of 0, 0.410, 0.385 and 0 m. It skips the summit at 1.5 m. georef/profile.py and the [native contract](formo-api.md) use the larger of 1 m and length/256. Preserved CSV sampling. The chart marks all valid samples including isolated values and shows three decimals on hover. terrain_profile_marks_isolated_samples_without_bridging_gaps initially found no markers. It now checks three dots and one continuous segment.
+- M286. At 0, 1, 2 and 3 m the regular window CSV gives elevations of 0, 0.410, 0.385 and 0 m. It skips the summit at 1.5 m. georef/profile.py and the [native contract](../../formo-api.md) use the larger of 1 m and length/256. Preserved CSV sampling. The chart marks all valid samples including isolated values and shows three decimals on hover. terrain_profile_marks_isolated_samples_without_bridging_gaps initially found no markers. It now checks three dots and one continuous segment.
 - Incremental replays. Discrete GPU qa-20261225-010746 ran the first 67 steps. 011154 passed 70 steps plus affected cases across 16 suites (terrain-brush, solid-text, pointer-return, pane-fit, section-motion, box-motion, box-switch, dimension-pull, annotation-values, weld-paste, guide-array, scale-values, copy-values, rotation, room, save-history), including the continuous room and adjoining openings. All 22 FM files matched after transient ID normalization. Terrain used 010746 as baseline, text used 004414 and pointer-return used focus-return from the Dec 24 full run. 011816 passed the marker retest and one file matched. M286 expanded terrain-brush to 87 steps with the profile command, both picks, late motion, reopen and CSV comparison. Software run 012328 caught an incorrect expected elevation. Reopening reset radius to 3 m and the stored mesh confirmed both endpoints fell 50 mm. Now checks all four stations. 012504 software and 012612 discrete GPU passed, two FM files matched. Software used DX12 Microsoft Basic Render Driver. Discrete runs used the NVIDIA adapter above.
 - Regular discrete GPU window os-input-20261225-012627 reopened a copy of terrain-profile.fm and showed four dots, length, count and linked marker at 1 m. Source and copy hashes matched. The screenshot did not capture the three-decimal tooltip. Workbench 1202 passed, 52 ignored. Core terrain_tools 6 and site_survey 5 passed. Standalone build and WASM check passed with the existing set_scene warning. CLI read 20 FM files without changing their hashes. No full E2E or clean-system run.
 - Resume by checking intervening changes and the single client rule. Continue D15 survey import, project location, tracing and node moves. Track ordinary Stamp, Drape, Set height, legacy Qt signs and prior unverified cases separately. Keep daily E2E incremental and run all suites at category completion.

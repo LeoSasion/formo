@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Replay the preference controls and verify both sides of a real save.
 use super::{
-    Context, Document, Event, Key, Modifiers, PointerButton, RawInput, Replay, Write, check, egui,
-    json, key,
+    Context, Document, Event, Key, Modifiers, PointerButton, RawInput, Replay, Write,
+    capture_series, check, egui, json, key, screenshots,
 };
 use crate::app::Action;
 use std::fs;
@@ -1128,13 +1128,8 @@ impl Replay {
                         "stop editing without selecting underlying geometry",
                     )?;
                 }
-                if matches!(n, 14 | 18 | 33 | 48)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir).join(format!("box-switch-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if matches!(n, 14 | 18 | 33 | 48) {
+                    self.screenshot(ctx, format!("box-switch-{n}.png"));
                 }
             }
             15..=17 | 35..=37 => click(
@@ -1182,24 +1177,10 @@ impl Replay {
                 }
             }
             ctx.data_mut(|d| d.insert_temp(saved.with(label), centers));
-            let path = copy.with_file_name(format!("qt-sections-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            self.screenshot(ctx, format!("qt-sections-{label}.png"));
             Ok(())
         };
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let label = match path.file_name().and_then(|s| s.to_str()) {
                 Some("qt-sections-plan.png") => "plan",
                 Some("qt-sections-reverse.png") => "reverse",
@@ -1514,14 +1495,8 @@ impl Replay {
                         && section.get("color").is_none(),
                     "no section override or clipping changes",
                 )?;
-                if matches!(n, 19 | 23 | 41)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file =
-                        std::path::PathBuf::from(dir).join(format!("section-default-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if matches!(n, 19 | 23 | 41) {
+                    self.screenshot(ctx, format!("section-default-{n}.png"));
                 }
             }
             20..=22 | 38..=40 => click(
@@ -1551,13 +1526,7 @@ impl Replay {
     ) -> Result<(), String> {
         let path = self.path.with_file_name("section-style.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let capture = |name: &str| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    std::path::PathBuf::from(dir).join(name),
-                )));
-            }
-        };
+        let capture = |name: &str| self.screenshot(ctx, name);
         eprintln!("section-style {n} dirty={}", self.app.dirty);
         match n {
             0 | 27 => {
@@ -1661,11 +1630,7 @@ impl Replay {
         let default = formo_api::DEFAULT_LAYER;
         let layer = "Cuts";
         let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                path.with_file_name(format!("section-layer-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, "section-layer");
         let selected = |name: &str| {
             check(
                 self.app.annotations.selected_plane == Some(1)
@@ -1854,12 +1819,7 @@ impl Replay {
     ) -> Result<(), String> {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let path = self.path.with_file_name("section-menu.fm");
-        let capture = |name: &str| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                let file = std::path::PathBuf::from(dir).join(name);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
-            }
-        };
+        let capture = |name: &str| self.screenshot(ctx, name);
         eprintln!("section-menu {n} dirty={}", self.app.dirty);
         match n {
             0 | 42 => {
@@ -2069,17 +2029,15 @@ impl Replay {
                     self.app.value_label().is_some_and(|(_, v)| v == expected),
                     "grip readout follows pointer",
                 )?;
-                if n != 20
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir).join(if n == 10 {
-                        "box-hover.png"
-                    } else {
-                        "box-drag.png"
-                    });
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if n != 20 {
+                    self.screenshot(
+                        ctx,
+                        if n == 10 {
+                            "box-hover.png"
+                        } else {
+                            "box-drag.png"
+                        },
+                    );
                 }
             }
             11 => key(raw, Key::Escape, Modifiers::NONE),
@@ -2198,17 +2156,13 @@ impl Replay {
                     !self.app.dirty && self.app.gesture.section_overlay().is_some(),
                     "live section, no writes",
                 )?;
-                if n != 19
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir).join(if n == 10 {
+                if n != 19 {
+                    let name = if n == 10 {
                         "section-move.png"
                     } else {
                         "section-turn.png"
-                    });
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                    };
+                    self.screenshot(ctx, name);
                 }
             }
             11 => key(raw, Key::Escape, Modifiers::NONE),
@@ -2401,10 +2355,7 @@ impl Replay {
             28 => {
                 check(self.app.part_selection.as_ref().is_some_and(|p|p.counts()==[0,1,0]),
                     "pick the new crease as a single edge after reopening")?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("fold-box.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, "fold-box.png");
             }
             _ => unreachable!(),
         }
@@ -2454,9 +2405,8 @@ impl Replay {
                     return Ok(false);
                 }
                 ctx.data_mut(|d|d.insert_temp(egui::Id::new("qa-sequence-parent"),root));
-                if n==17 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("sequence.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                if n == 17 {
+                    self.screenshot(ctx, "sequence.png");
                 }
             }
             11 | 18 | 23 => key(raw,Key::Enter,plain),
@@ -2536,9 +2486,8 @@ impl Replay {
                     (p[0]-x).abs()<1e-6 && (p[1]-y).abs()<1e-6 && (p[2]-z).abs()<1e-6)).count();
                 check((mesh.edges.len(),fan)==if flat || n==21 {(8,3)} else {(10,5)}, "turn the common corner, preserve both panels and wire")?;
                 if n==17 { raw.events.push(Event::Text("30°".into())); }
-                if n==30 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join(file).with_extension("png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                if n == 30 {
+                    self.screenshot(ctx, std::path::Path::new(file).with_extension("png"));
                 }
             }
             20 => key(raw, Key::Z, ctrl),
@@ -2604,10 +2553,7 @@ impl Replay {
             30 | 34 => height(0.625)?,
             36 => {
                 height(0.625)?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("fold-move.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, "fold-move.png");
             }
             _ => unreachable!(),
         }
@@ -2752,12 +2698,7 @@ impl Replay {
                 ctx.data_mut(|d| d.insert_temp(keep, pose));
             }
             18 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("zoom-lens.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, "zoom-lens.png");
             }
             19 => key(raw, Key::S, ctrl),
             20 | 23 => {}
@@ -2959,12 +2900,7 @@ impl Replay {
                 check_orientation(false)?;
             }
             15 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("move-turn.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, "move-turn.png");
             }
             16 | 17 => self.pointer(raw, [4., 1.1, 0.], Some(n == 16))?,
             18 | 23 | 27 | 33 => check_orientation(true)?,
@@ -3209,14 +3145,7 @@ impl Replay {
             16 => key(raw, Key::Space, plain),
             17 => self.app.run(ctx, Action::FitModel),
             19 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir)
-                        .join(file)
-                        .with_extension("png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, std::path::Path::new(file).with_extension("png"));
             }
             21 => key(raw, Key::G, ctrl),
             22 | 26 | 34 => {
@@ -3309,12 +3238,7 @@ impl Replay {
             }
             23 => key(raw, Key::A, ctrl),
             26 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join("mixed-review.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
-                }
+                self.screenshot(ctx, "mixed-review.png");
             }
             27..=29 => {
                 check(
@@ -3678,11 +3602,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing whole removal snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let original = || -> Result<(), String> {
             let before = recall(7)?;
             check(
@@ -4037,11 +3957,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing clipboard snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let original = || -> Result<(), String> {
             let before = recall(14)?;
             if annotated {
@@ -4348,9 +4264,7 @@ impl Replay {
             if n < 34 {
                 self.annotation_selection_cycle(ctx, raw, n, suite)?;
                 if n == 33 {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        self.path.with_file_name(format!("{suite}-selection.png")),
-                    )));
+                    self.screenshot(ctx, format!("{suite}-selection.png"));
                 }
                 return Ok(());
             }
@@ -4368,11 +4282,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
                 .ok_or("missing mixed container snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let original = || -> Result<(), String> {
             let before = recall("before")?;
             check(
@@ -4855,12 +4765,7 @@ impl Replay {
         if n <= 44 {
             return self.annotation_selection_cycle(ctx, raw, n - 11, suite);
         }
-        let path = self.path.clone();
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let clear = self.app.selected_guides.is_empty()
             && self.app.annotations.selected_dimensions.is_empty()
             && self.app.annotations.selected_labels.is_empty();
@@ -5072,11 +4977,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
                 .ok_or("missing annotated component snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let mixed = |scene: &serde_json::Value| -> Result<(), String> {
             self.check_annotation_selection(scene)?;
             check(
@@ -5361,9 +5262,7 @@ impl Replay {
                             .all(|k| dim["anchors"]["a"][k] == original["anchors"]["a"][k]),
                     "only the endpoint bound to the moved seam may shift",
                 )?;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    self.path.with_file_name(format!("{suite}-reopened.png")),
-                )));
+                self.screenshot(ctx, format!("{suite}-reopened.png"));
             }
             7 => key(raw, Key::Z, ctrl),
             8 => check(
@@ -5406,12 +5305,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing annotated rotation snapshot")
         };
-        let path = self.path.clone();
-        let capture = |name: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                path.with_file_name(format!("{suite}-{name}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let source = || -> Result<(), String> {
             let original = recall(10)?;
             self.check_original_guide_face(&original, 1.25)?;
@@ -5615,11 +5509,7 @@ impl Replay {
                 .ok_or("missing annotated copy snapshot")
         };
         let path = self.path.clone();
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &path, suite);
         eprintln!(
             "{suite} {n} rows={:?} guides={:?} dimensions={:?} labels={:?}",
             self.app.part_selection.as_ref().map(|p| p.counts()),
@@ -5809,11 +5699,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing guide history snapshot")
         };
-        let capture = |suffix: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{suffix}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let original = || self.check_original_guide_face(&recall(10)?, 0.25);
         eprintln!(
             "{suite} {n} rows={:?} guides={:?}",
@@ -5960,12 +5846,7 @@ impl Replay {
             }
             19 => self.app.run(ctx, Action::FitModel),
             21 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("guide-array.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, "guide-array.png");
             }
             22 => key(raw, Key::Z, ctrl),
             24 => key(raw, Key::Y, ctrl),
@@ -6141,16 +6022,14 @@ impl Replay {
                             && self.app.value_label().is_some_and(|(_, text)| text == expected),
                         "live displacement follows the preview",
                     )?;
-                    if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                        let file = std::path::PathBuf::from(dir).join(if copy {
+                    self.screenshot(
+                        ctx,
+                        if copy {
                             "mixed-copy.png"
                         } else {
                             "mixed-move.png"
-                        });
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
-                            egui::UserData::new(file),
-                        ));
-                    }
+                        },
+                    );
                 }
             }
             15 | 17 | 32 | 34 | 41 => {
@@ -8733,13 +8612,8 @@ impl Replay {
                         && self.app.viewport.modeling_aids().model_linetypes == (n != 27),
                     &format!("line color {n} {} {}", scene["line_types"], scene["layers"]),
                 )?;
-                if matches!(n, 19 | 27 | 37 | 46)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path = std::path::PathBuf::from(dir).join(format!("line-color-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
+                if matches!(n, 19 | 27 | 37 | 46) {
+                    self.screenshot(ctx, format!("line-color-{n}.png"));
                 }
             }
             _ => unreachable!(),
@@ -8779,9 +8653,8 @@ impl Replay {
                 check(scene["layers"][0]["linetype"]=="lin:Survey" && scene["layers"][1]["linetype"]=="dashed" &&
                 scene["named_scenes"]["aids"]["model_linetypes"].as_bool().unwrap_or(true)==visible,
                     &format!("model line settings {}",scene["named_scenes"]))?;
-                if matches!(n,7|11|22|26) && let Some(dir)=std::env::var_os("FORMO_QA_SCREENSHOTS"){
-                    let path=std::path::PathBuf::from(dir).join(format!("model-lines-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                if matches!(n, 7 | 11 | 22 | 26) {
+                    self.screenshot(ctx, format!("model-lines-{n}.png"));
                 }
             }
             _=>unreachable!(),
@@ -8818,12 +8691,7 @@ impl Replay {
                         && self.app.layer_rows.names.contains("Layer 0"),
                     "highlighting a different layer must leave the pencil on Grid",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("layer-active.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, "layer-active.png");
             }
             16..=18 => click(ctx, raw, n - 16, "qa-layer-eye-Grid")?,
             26..=28 => click(ctx, raw, n - 26, "qa-layer-lock-Grid")?,
@@ -8909,13 +8777,8 @@ impl Replay {
                         && self.app.dirty == matches!(n, 27 | 31),
                     &format!("layer references or history at {n}"),
                 )?;
-                if n == 39
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path = std::path::PathBuf::from(dir).join("layer-rename.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
+                if n == 39 {
+                    self.screenshot(ctx, "layer-rename.png");
                 }
             }
             _ => {}
@@ -8998,13 +8861,8 @@ impl Replay {
                     )?;
                     last = pos.y;
                 }
-                if matches!(n, 27 | 47)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path = std::path::PathBuf::from(dir).join(format!("layer-order-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
+                if matches!(n, 27 | 47) {
+                    self.screenshot(ctx, format!("layer-order-{n}.png"));
                 }
             }
             _ => {}
@@ -9077,14 +8935,8 @@ impl Replay {
                         self.app.layer_isolation.active
                     ),
                 )?;
-                if matches!(n, 31 | 57)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path =
-                        std::path::PathBuf::from(dir).join(format!("layer-isolation-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
+                if matches!(n, 31 | 57) {
+                    self.screenshot(ctx, format!("layer-isolation-{n}.png"));
                 }
             }
             _ => {}
@@ -9116,10 +8968,7 @@ impl Replay {
         let copy = self.path.with_file_name("layer-legend.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
-        let capture = |label: &str| {
-            let path = copy.with_file_name(format!("layer-legend-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-legend");
         let open = || ctx.data(|d| d.get_temp::<bool>(egui::Id::new("qa-layer-legend-open")));
         let rows = |key: &str| {
             ctx.data(|d| d.get_temp::<Vec<String>>(egui::Id::new(key)))
@@ -9175,10 +9024,7 @@ impl Replay {
         };
         // Use the sample rectangle from the frame requesting the capture,
         // not the row under the cursor when the asynchronous pixels arrive.
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue; };
-            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else { continue; };
+        for (path, image) in screenshots(&self.step_screenshots) {
             if !path.ends_with("layer-legend-top.png") {
                 continue;
             }
@@ -9468,14 +9314,10 @@ impl Replay {
                 *center = [p.x as usize, p.y as usize];
             }
             ctx.data_mut(|d| d.insert_temp(id.with(("centers", n)), (centers, scale)));
-            let path = copy.with_file_name(format!("layer-pens-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            self.screenshot(ctx, format!("layer-pens-{label}.png"));
             Ok::<(), String>(())
         };
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue; };
-            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else { continue; };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(&(step, label, cut)) = shots.iter()
                 .find(|(_, label, _)| path.ends_with(format!("layer-pens-{label}.png")))
             else { continue; };
@@ -9734,20 +9576,7 @@ impl Replay {
             (59, true, 1., "palette"),
             (68, true, 1., "saved"),
         ];
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(&(step, by_layer, d, label)) = shots
                 .iter()
                 .find(|(_, _, _, label)| path.ends_with(format!("layer-opacity-{label}.png")))
@@ -9960,8 +9789,7 @@ impl Replay {
                 }
                 eprintln!("layer-opacity {label} centers {centers:?}");
                 ctx.data_mut(|data| data.insert_temp(id.with(("centers", n)), centers));
-                let path = copy.with_file_name(format!("layer-opacity-{label}.png"));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                self.screenshot(ctx, format!("layer-opacity-{label}.png"));
             }
             16 | 45 | 58 => self.app.edit(
                 ctx,
@@ -10066,10 +9894,7 @@ impl Replay {
         });
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
-        let capture = |name: &str| {
-            let path = copy.with_file_name(format!("layer-brick-project-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-brick-project");
         let recall = |key: &str| {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
                 .ok_or("missing project size checkpoint")
@@ -10344,10 +10169,7 @@ impl Replay {
             "block":[390.,190.,190.,10.],"aac":[600.,250.,200.,3.]
         });
         let fixed = json!([240., 115., 50., 10.]);
-        let capture = |label: &str| {
-            let path = copy.with_file_name(format!("layer-bricks-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-bricks");
         let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
         let editor = |automatic: bool| {
             let dims =
@@ -10423,20 +10245,7 @@ impl Replay {
         );
         // Compare the interiors of both cuts with identical camera and lighting.
         // The inherited pattern must move, the layer-specific one must not.
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let initial = path.ends_with("layer-bricks-before.png");
             if !initial && !path.ends_with("layer-bricks-project.png") {
                 continue;
@@ -10708,10 +10517,7 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
         let flag = |k: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(k)));
-        let capture = |label: &str| {
-            let path = merged.with_file_name(format!("layer-merge-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-merge");
         let recall = |label: &str| {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
                 .ok_or("missing merge checkpoint")
@@ -11040,10 +10846,7 @@ impl Replay {
         let copy = self.path.with_file_name("layer-new-hidden.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
-        let capture = |label: &str| {
-            let path = copy.with_file_name(format!("layer-new-hidden-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-new-hidden");
         let history = || {
             json!([
                 self.app.modeling.revision(),
@@ -11377,10 +11180,7 @@ impl Replay {
                 .and_then(|mut f| f.write_all(&bytes))
                 .map_err(|e| e.to_string())
         };
-        let capture = |name: &str| {
-            let path = copy.with_file_name(format!("layer-template-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-template");
         let recall = |name: &str| {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
                 .ok_or("missing layer template checkpoint")
@@ -11717,10 +11517,7 @@ impl Replay {
         let copy = self.path.with_file_name("layer-print.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
-        let capture = |label: &str| {
-            let path = copy.with_file_name(format!("layer-print-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-print");
         let rows = |names: &[&str]| {
             let actual = ctx
                 .data(|d| d.get_temp::<Vec<String>>(egui::Id::new("qa-layer-filter-rows")))
@@ -11792,20 +11589,7 @@ impl Replay {
                 .collect::<Vec<_>>(),
             self.app.error
         );
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let initial = path.ends_with("layer-print-off.png");
             if !initial && !path.ends_with("layer-print-on.png") {
                 continue;
@@ -12066,10 +11850,7 @@ impl Replay {
         let copy = self.path.with_file_name("layer-filter.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
-        let capture = |label: &str| {
-            let path = copy.with_file_name(format!("layer-filter-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-filter");
         let state = || {
             json!([
                 self.app.modeling.revision(),
@@ -12337,10 +12118,7 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
         let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
-        let capture = |label: &str| {
-            let path = copy.with_file_name(format!("layer-folders-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "layer-folders");
         let verify = |extra: Option<&str>, parent: &str, owner: &str, shown: bool, locked: bool| {
             let folders = &self.app.layer_folders;
             let has = |name: &str, parent: Option<&str>| {
@@ -12410,20 +12188,7 @@ impl Replay {
             self.app.layer_folders.len(),
             self.app.error
         );
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let kind = match path.file_name().and_then(|s| s.to_str()) {
                 Some("layer-folders-expanded.png") => "layer",
                 Some("layer-folders-collapsed.png") => "folder",
@@ -12679,26 +12444,8 @@ impl Replay {
             )?;
             markers(&[default, "Frames"])
         };
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("layer-membership-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        let capture = capture_series(ctx, &self.path, "layer-membership");
+        for (path, image) in screenshots(&self.step_screenshots) {
             let label = match path.file_name().and_then(|s| s.to_str()) {
                 Some("layer-membership-pair.png") => "pair",
                 Some("layer-membership-clear.png") => "clear",
@@ -12946,13 +12693,8 @@ impl Replay {
                         && self.app.layer_rows.names.len() == 2,
                     &format!("layer rows at {n}"),
                 )?;
-                if n == 22
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path = std::path::PathBuf::from(dir).join("layer-rows-hidden.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
+                if n == 22 {
+                    self.screenshot(ctx, "layer-rows-hidden.png");
                 }
             }
             23 | 27 | 33 | 45 => key(raw, Key::Z, ctrl),
@@ -13020,12 +12762,7 @@ impl Replay {
             11..=13 | 19..=21 => click(ctx, raw, (n - 11) % 8, "qa-remove-line")?,
             15..=17 => click(ctx, raw, n - 15, "qa-cancel-line-removal")?,
             22 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("line-remove-confirm.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, "line-remove-confirm.png");
             }
             23..=25 => click(ctx, raw, n - 23, "qa-confirm-line-removal")?,
             27 => key(raw, Key::Z, ctrl),
@@ -13166,10 +12903,7 @@ impl Replay {
             49 if words => self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Right)),
             50 if words => self.app.run(ctx, Action::FitModel),
             51 if words => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path=std::path::PathBuf::from(dir).join("line-text-side.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, "line-text-side.png");
             }
             52 if words => {}
             43 | 49 | 53 => self.layer_hatch_cycle(ctx, raw, 33, file)?,
@@ -13212,13 +12946,8 @@ impl Replay {
                         && lib.get("Bad").is_none(),
                     &format!("LIN {n} {layers} {lib}"),
                 )?;
-                if matches!(n, 18 | 48)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path = std::path::PathBuf::from(dir).join(format!("{name}-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
+                if matches!(n, 18 | 48) {
+                    self.screenshot(ctx, format!("{name}-{n}.png"));
                 }
             }
             5 | 9 | 10 | 14 | 22 | 38 => {}
@@ -13267,11 +12996,8 @@ impl Replay {
                     && layers[1]["hatch"] == "grid"
                     && (data["igz_format"] == 27) == (n != 16),
                     &format!("line types {layers}"))?;
-                if matches!(n, 14 | 33)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path = std::path::PathBuf::from(dir).join(format!("layer-lines-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                if matches!(n, 14 | 33) {
+                    self.screenshot(ctx, format!("layer-lines-{n}.png"));
                 }
             }
             10 | 22 => {}
@@ -13380,13 +13106,8 @@ impl Replay {
                 } else if n >= 39 {
                     check(layers[0]["hatch_angle"] == 25., "stored pattern rotation")?;
                 }
-                if matches!(n, 17 | 48)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let path = std::path::PathBuf::from(dir).join(format!("{name}-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
+                if matches!(n, 17 | 48) {
+                    self.screenshot(ctx, format!("{name}-{n}.png"));
                 }
             }
             _ => unreachable!(),
@@ -13469,12 +13190,7 @@ impl Replay {
                     },
                     "masonry joint style",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join(format!("{name}-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
-                }
+                self.screenshot(ctx, format!("{name}-{n}.png"));
             }
             _ => unreachable!(),
         }
@@ -13550,12 +13266,7 @@ impl Replay {
                     },
                     "mixed joint style",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join(format!("brick-mixed-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
-                }
+                self.screenshot(ctx, format!("brick-mixed-{n}.png"));
             }
             _ => unreachable!(),
         }
@@ -13677,12 +13388,7 @@ impl Replay {
                         && layer.get("mortar").is_some() == (n >= 44),
                     "joint overrides",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join(format!("brick-english-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
-                }
+                self.screenshot(ctx, format!("brick-english-{n}.png"));
             }
             _ => unreachable!(),
         }
@@ -13735,12 +13441,7 @@ impl Replay {
                         && layer["brick"] == json!([215., 102.5, 65., 20., 30.]),
                     "bond and joint dimensions",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join(format!("brick-bonds-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
-                }
+                self.screenshot(ctx, format!("brick-bonds-{n}.png"));
             }
             _ => unreachable!(),
         }
@@ -13825,11 +13526,7 @@ impl Replay {
                     data["scene"] == source["scene"],
                     "preview preserves scene and layer",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(format!("brick-scale-{n}.png")),
-                    )));
-                }
+                self.screenshot(ctx, format!("brick-scale-{n}.png"));
             }
             _ => unreachable!(),
         }
@@ -13908,13 +13605,7 @@ impl Replay {
                         "keep both joints and mortar",
                     )?;
                 }
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir)
-                        .join(format!("{}-{n}.png", file.trim_end_matches(".fm")));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
-                }
+                self.screenshot(ctx, format!("{}-{n}.png", file.trim_end_matches(".fm")));
             }
             _ => unreachable!(),
         }
@@ -13968,10 +13659,7 @@ impl Replay {
                 check(layer["hatch"]=="brick","wall brick hatch")?;
                 let size=if matches!(n,10|28){serde_json::Value::Null}else{json!([215.,65.,65.,10.])};
                 check(layer["brick"]==size,"width in history and after reopen")?;
-                if let Some(dir)=std::env::var_os("FORMO_QA_SCREENSHOTS"){
-                    let file=std::path::PathBuf::from(dir).join(format!("wall-brick-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
-                }
+                self.screenshot(ctx, format!("wall-brick-{n}.png"));
             }
             _=>unreachable!()
         }
@@ -14073,13 +13761,8 @@ impl Replay {
                 if n >= 95 {
                     check(layer["hatch_angle"] == 30., "keep angle")?;
                 }
-                if matches!(n, 25 | 30 | 42 | 50 | 79 | 84 | 86 | 88 | 95 | 104)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir).join(format!("brick-size-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if matches!(n, 25 | 30 | 42 | 50 | 79 | 84 | 86 | 88 | 95 | 104) {
+                    self.screenshot(ctx, format!("brick-size-{n}.png"));
                 }
             }
             _ => unreachable!(),
@@ -14151,9 +13834,8 @@ impl Replay {
                 check(l["hatch_offset"]==offset && (n!=169||l.get("hatch_offset").is_none()),"signed hatch offset and reset")?;
                 check(l["hatch_color"]=="layer" && l["hatch_angle"]==30. && l["hatch_scale"]==1.5 && l["hatch_ground"].is_array(),"offset preserves colors and scale")?;
                 check(layers[1].get("hatch_offset").is_none(),"adjacent grid anchored")?;
-                if matches!(n,155|169) && let Some(dir)=std::env::var_os("FORMO_QA_SCREENSHOTS"){
-                    let file=std::path::PathBuf::from(dir).join(format!("layer-hatch-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                if matches!(n,155|169) {
+                    self.screenshot(ctx, format!("layer-hatch-{n}.png"));
                 }
             }
             46..=57|59..=70|72..=83|106..=117=>{
@@ -14197,9 +13879,8 @@ impl Replay {
                 else {check(l["hatch_color"]=="layer","linked ink")?;}
                 if n<84||n==126{check(l.get("hatch_ground").is_none(),"auto ground")?;}
                 else {check(rgb(&l["hatch_ground"])==Some([250,208,160]),"fixed ground")?;}
-                if matches!(n,84|105|118|126) && let Some(dir)=std::env::var_os("FORMO_QA_SCREENSHOTS"){
-                    let file=std::path::PathBuf::from(dir).join(format!("layer-hatch-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                if matches!(n,84|105|118|126) {
+                    self.screenshot(ctx, format!("layer-hatch-{n}.png"));
                 }
             }
             40..=42=>click(ctx,raw,n-40,"qa-layer-clear")?,
@@ -14216,9 +13897,8 @@ impl Replay {
                     check(target["hatch"]=="brick" && target["hatch_angle"].as_f64().unwrap_or(0.)==if n==10{0.}else{30.}
                         && target["hatch_scale"].as_f64().unwrap_or(1.)==if matches!(n,10|17|26){1.}else{1.5},"hatch fields and history")?;
                 }
-                if matches!(n,24|39|43) && let Some(dir)=std::env::var_os("FORMO_QA_SCREENSHOTS"){
-                    let file=std::path::PathBuf::from(dir).join(format!("layer-hatch-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                if matches!(n,24|39|43) {
+                    self.screenshot(ctx, format!("layer-hatch-{n}.png"));
                 }
             }
             _=>unreachable!()
@@ -14404,10 +14084,7 @@ impl Replay {
                     self.app.part_selection.as_ref().is_some_and(|p| p.counts() == [0, 1, 0]),
                     "re-pick local edge in saved view",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join("pane-fit.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
-                }
+                self.screenshot(ctx, "pane-fit.png");
                 key(raw, Key::M, Modifiers::NONE);
             }
             37 => raw.events.push(Event::Text("125mm,0,0".into())),
@@ -14579,10 +14256,7 @@ impl Replay {
         let id = egui::Id::new(file);
         let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
             .ok_or("missing model file snapshot");
-        let capture = |name| {
-            let output = self.path.with_file_name(name);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(output)));
-        };
+        let capture = |name| self.screenshot(ctx, name);
         match n {
             0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
             4 if legacy.is_some() => {
@@ -14773,10 +14447,7 @@ impl Replay {
         let id = egui::Id::new(file);
         let recall = |key| ctx.data(|d|d.get_temp::<serde_json::Value>(id.with(key)))
             .ok_or("missing model insertion snapshot");
-        let capture = |name| {
-            let path = self.path.with_file_name(name);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = |name| self.screenshot(ctx, name);
         match n {
             0 => {
                 let doc = Document::with_scale_figure(None,"Engineer".into(),formo_api::TextureImage {
@@ -14879,10 +14550,7 @@ impl Replay {
         let saved = egui::Id::new(file);
         let recall = |key| ctx.data(|d|d.get_temp::<serde_json::Value>(saved.with(key)))
             .ok_or("missing scale figure snapshot");
-        let capture = |name| {
-            let path = self.path.with_file_name(name);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = |name| self.screenshot(ctx, name);
         let button = |i| [None,Some(true),Some(false)][usize::from(i)];
         let ready = |key: &'static str| {
             let id = saved.with(("wait",n));
@@ -15010,9 +14678,7 @@ impl Replay {
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
         let pngs = ["face-me-front.png", "face-me-right.png"];
         let at = |side: usize, offset| if side == 0 { [1.5 + offset, 0., 0.5] } else { [1.5, offset, 0.5] };
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(side) = pngs.iter().position(|name| path.ends_with(name)) else { continue };
             for (offset, red) in [(-0.5,true),(0.5,false)] {
                 let p = self.app.viewport.replay_position(at(side,offset)).ok_or("figure probe outside viewport")?
@@ -15073,8 +14739,7 @@ impl Replay {
                 for field in ["camera", "views"] { expected[field] = model[field].clone(); }
                 check(model == expected && model["camera"]["pitch"] == 0., "view change preserves all model data")?;
                 if n == 49 { ctx.data_mut(|d| d.insert_temp(saved.with("right"),model)); }
-                let path = self.path.with_file_name(pngs[usize::from(n==49)]);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                self.screenshot(ctx, pngs[usize::from(n == 49)]);
             }
             39..=41 | 53..=55 => self.pointer(raw,at(usize::from(n>50),0.4),button(n-if n>50 {53} else {39}))?,
             43 | 57 => {
@@ -15127,12 +14792,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
                 .ok_or("missing reference layer snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path
-                    .with_file_name(format!("reference-layer-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, "reference-layer");
         let selected = |rows: &[(&str, &str)]| {
             check(
                 self.app.edit_path.is_empty()
@@ -15160,20 +14820,7 @@ impl Replay {
                 .collect::<Vec<_>>(),
             self.app.error
         );
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        for (path, image) in screenshots(&self.step_screenshots) {
             if !path.ends_with("reference-layer-reopened.png") {
                 continue;
             }
@@ -15390,12 +15037,12 @@ impl Replay {
             56 | 94 => {
                 check(review(&self.app) && self.stored_view_scene()?==recall("before")?,
                     "review both picture names before editing")?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join(if n==56 {
-                        "reference-review-remove.png"
-                    } else { "reference-review-explode.png" });
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                let name = if n == 56 {
+                    "reference-review-remove.png"
+                } else {
+                    "reference-review-explode.png"
+                };
+                self.screenshot(ctx, name);
             }
             57 => key(raw,Key::Enter,plain),
             59 => {
@@ -15507,15 +15154,8 @@ impl Replay {
         let west = [1., 0.875, 0.];
         let east = [2.375, 0.875, 0.];
         let shot = "reference-multi-preview.png";
-        let capture = |name: &str| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                let path = std::path::PathBuf::from(dir).join(name);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-            }
-        };
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>()) else { continue };
+        let capture = |name: &str| self.screenshot(ctx, name);
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(name) = path.file_name().and_then(|v| v.to_str()) else { continue };
             if matches!(name, "reference-multi-scale.png" | "reference-multi-turn.png") {
                 let turned = name=="reference-multi-turn.png";
@@ -15758,9 +15398,7 @@ impl Replay {
         let exposed = [2.25, 0.25, 0.];
         let shot = "reference-group-selected.png";
         let wire = "reference-group-wire.png";
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>()) else { continue };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(shot) = [shot, wire].into_iter().find(|name| path.ends_with(name)) else { continue };
             let p = self.app.viewport.replay_position(exposed).ok_or("group pixel")? * ctx.pixels_per_point();
             let (x, y) = (p.x as usize, p.y as usize);
@@ -15811,10 +15449,7 @@ impl Replay {
             120 => self.app.edit(ctx, json!({"op":"style_apply","collection":"builtin","name":"Wireframe"})),
             123 => {
                 check(self.app.viewport.face_mode() == formo_api::FaceMode::Wireframe, "wireframe mode")?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join(wire);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, wire);
             }
             128 => {
                 check(ctx.data(|d| d.get_temp::<bool>(saved.with(wire))) == Some(true), "picture in wireframe")?;
@@ -15831,10 +15466,7 @@ impl Replay {
                 let grouped = recall("grouped")?;
                 check(self.stored_view_scene()? == grouped && json!(self.app.selected) == json!([grouped["groups"][1]["uid"]])
                     && self.app.current_reference().is_none() && self.app.part_selection.is_none(), "pick reopened picture instance")?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join(shot);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, shot);
             }
             98 => {
                 check(ctx.data(|d| d.get_temp::<bool>(saved.with(shot))) == Some(true), "picture component screenshot")?;
@@ -15929,10 +15561,7 @@ impl Replay {
             101 => {
                 check(self.app.dialog.is_some() && self.app.part_selection.is_some()
                     && self.stored_view_scene()?==recall("locked")?,"underlying selection is separate from locked image review")?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("reference-remove-confirm.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, "reference-remove-confirm.png");
             }
             104..=106 => click(ctx,raw,n-104,"qa-ref-locked-remove-confirm")?,
             108 => {
@@ -15993,9 +15622,7 @@ impl Replay {
         let exposed = [2.25,0.25,0.];
         let front = "reference-explode-front.png";
         let back = "reference-explode-back.png";
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>()) else { continue };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(side) = [front, back].into_iter().find(|side| path.ends_with(side)) else { continue };
             let p = self.app.viewport.replay_position(exposed).ok_or("group pixel position")? * ctx.pixels_per_point();
             let (x,y) = (p.x as usize,p.y as usize);
@@ -16066,10 +15693,7 @@ impl Replay {
                 key(raw,Key::Space,plain);
             }
             95 | 101 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join(if n==95 {front} else {back});
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, if n == 95 { front } else { back });
             }
             99 => self.app.run(ctx,Action::Standard(CubeFace::Bottom)),
             105 => {
@@ -16181,11 +15805,7 @@ impl Replay {
             103 => check(self.app.current_reference().is_none() && self.stored_view_scene()?==recall("locked")?,
                 "no accidental image pick or edit")?,
             106 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("reference-lock-menu.png"),
-                    )));
-                }
+                self.screenshot(ctx, "reference-lock-menu.png");
             }
             107..=109 => click(ctx,raw,n-107,"qa-ref-unlock")?,
             111 => {
@@ -16212,16 +15832,8 @@ impl Replay {
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
         let plain = Modifiers::NONE;
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let capture = |name| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    std::path::PathBuf::from(dir).join(name),
-                )));
-            }
-        };
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+        let capture = |name| self.screenshot(ctx, name);
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(name @ ("reference-scale-preview.png" | "reference-scale.png")) =
                 path.file_name().and_then(|p| p.to_str()) else { continue };
             let pixel = |x| -> Result<_, String> {
@@ -16360,16 +15972,8 @@ impl Replay {
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
         let plain = Modifiers::NONE;
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let capture = |name| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    std::path::PathBuf::from(dir).join(name),
-                )));
-            }
-        };
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+        let capture = |name| self.screenshot(ctx, name);
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(name @ ("reference-turn-preview.png" | "reference-turn.png" | "reference-turn-front.png")) =
                 path.file_name().and_then(|p| p.to_str()) else { continue };
             let pixel = |world| -> Result<_, String> {
@@ -16515,16 +16119,8 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let exposed = [2.25, 0.25, 0.];
         let end = [2.25, 0.75, 0.];
-        let capture = |name| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    std::path::PathBuf::from(dir).join(name),
-                )));
-            }
-        };
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+        let capture = |name| self.screenshot(ctx, name);
+        for (path, image) in screenshots(&self.step_screenshots) {
             let Some(name @ ("reference-move.png" | "reference-move-cancel.png" | "reference-move-preview.png")) =
                 path.file_name().and_then(|p| p.to_str()) else { continue };
             let pixel = |world| -> Result<_, String> {
@@ -16617,9 +16213,7 @@ impl Replay {
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let exposed = [2.25, 0.25, 0.];
-        for event in &self.step_screenshots {
-            let Event::Screenshot { image, user_data, .. } = event else { continue };
-            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+        for (path, image) in screenshots(&self.step_screenshots) {
             if !path.ends_with(png) { continue; }
             let pixel = |world| -> Result<_, String> {
                 let p = self.app.viewport.replay_position(world).ok_or("missing image probe")?
@@ -16662,10 +16256,8 @@ impl Replay {
             79..=81 => click(ctx, raw, n - 79, property)?,
             70..=74 | 83..=87 => {
                 number(ctx, raw, n - if n < 75 {70} else {83}, entry, value)?;
-                if n == 74 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(dialog),
-                    )));
+                if n == 74 {
+                    self.screenshot(ctx, dialog);
                 }
             }
             75 | 88 => {
@@ -16690,11 +16282,7 @@ impl Replay {
                 }
                 check(scene == expected, "change only the requested image property")?;
                 ctx.data_mut(|d| d.insert_temp(saved.with("changed"), scene));
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(png),
-                    )));
-                }
+                self.screenshot(ctx, png);
             }
             95 => {
                 check(ctx.data(|d| d.get_temp::<bool>(saved.with("property-pixels"))) == Some(true), "missing image pixel check")?;
@@ -16785,9 +16373,7 @@ impl Replay {
         // Verify that the depth-tested image and the actual rendered face
         // agree with the pick. A valid FM alone missed the old coplanar overlay.
         if n > 46 {
-            for event in &self.step_screenshots {
-                let Event::Screenshot { image, user_data, .. } = event else { continue };
-                let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            for (path, image) in screenshots(&self.step_screenshots) {
                 if !path.ends_with(png) {
                     continue;
                 }
@@ -16882,10 +16468,7 @@ impl Replay {
                     && faces[1] == recall("placed")?["protos"][0]["faces"][1],
                     "coplanar paint follows image phase and preserves the neighbor")?;
                 ctx.data_mut(|d| d.insert_temp(saved.with("painted"), model));
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join(png);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-                }
+                self.screenshot(ctx, png);
             }
             49 => key(raw, Key::Z, ctrl),
             50 => {
@@ -16948,9 +16531,7 @@ impl Replay {
             8 => right_click(raw, [0.55, 0.55, 0.])?,
             10 | 15 => {
                 let name = if n == 10 { "texture-face-menu.png" } else { "texture-face-submenu.png" };
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    self.path.with_file_name(name),
-                )));
+                self.screenshot(ctx, name);
             }
             11..=13 => click(ctx, raw, n - 11, "qa-uv-submenu")?,
             16..=18 => click(ctx, raw, n - 16, "qa-uv-open")?,
@@ -16989,10 +16570,7 @@ impl Replay {
                 right_click(raw, [0.31, 0.42, 0.])?;
             }
             33 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join("texture-pins.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
-                }
+                self.screenshot(ctx, "texture-pins.png");
             }
             34..=36 => click(ctx, raw, n - 34, "qa-uv-reset")?,
             38 => check(preview()?.pins == initial()?, "reset the draft")?,
@@ -17435,11 +17013,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
                 .ok_or("missing container snapshot")
         };
-        let capture = |suffix: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{tag}-{suffix}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, tag);
         eprintln!(
             "{file} {n} selected={} enabled={}",
             self.app.selected.len(),
@@ -17679,11 +17253,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing terrain history snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let selected = |row: &serde_json::Value| {
             check(
                 self.app.edit_path.is_empty()
@@ -18075,11 +17645,7 @@ impl Replay {
                             &format!("review the exact container and intended action: {labels:?}"),
                         )?;
                         if n == 31 {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
-                                egui::UserData::new(
-                                    self.path.with_file_name(format!("{suite}-review.png")),
-                                ),
-                            ));
+                            self.screenshot(ctx, format!("{suite}-review.png"));
                         }
                     }
                     32 => key(raw, Key::Escape, Modifiers::NONE),
@@ -18115,11 +17681,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing sign removal snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let selected = |scene: &serde_json::Value| {
             let sign = &scene["groups"][1];
             check(
@@ -18259,11 +17821,7 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let recall = |step: u16| {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing cross-project container snapshot")
@@ -18687,11 +18245,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing sign copy snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         eprintln!("{suite} {n} selected={:?}", self.app.selected);
         match n {
             29 => {
@@ -19037,11 +18591,7 @@ impl Replay {
             18 | 44 => {
                 check(snapshot()? == recall(if n == 18 { original } else { updated })?, "redo the sign")?;
                 if mixed && n == 44 {
-                    if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                            std::path::PathBuf::from(dir).join("solid-mixed.png"),
-                        )));
-                    }
+                    self.screenshot(ctx, "solid-mixed.png");
                 }
                 key(raw, Key::S, ctrl);
             }
@@ -19284,10 +18834,7 @@ impl Replay {
                     "zoom to the selected dimension including the offset",
                 )?;
                 inspect(0.25)?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join(format!("{suite}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
-                }
+                self.screenshot(ctx, format!("{suite}.png"));
             }
             _ => unreachable!(),
         }
@@ -19494,12 +19041,7 @@ impl Replay {
                                 .is_some_and(|p| p.counts() == [0, 0, 1]),
                         "pick saved guide and face",
                     )?;
-                    if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                        let file = std::path::PathBuf::from(dir).join(format!("{suite}.png"));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
-                            egui::UserData::new(file),
-                        ));
-                    }
+                    self.screenshot(ctx, format!("{suite}.png"));
                 }
             }
             53 => key(raw, Key::S, ctrl),
@@ -19634,9 +19176,8 @@ impl Replay {
                 check(turned(),"turn both faces and the instance with the same pivot")?;
                 if n==50 {key(raw,Key::Z,ctrl);}
                 if n==53 {key(raw,Key::S,ctrl);}
-                if n==69 && let Some(dir)=std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file=std::path::PathBuf::from(dir).join("multi-values.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                if n == 69 {
+                    self.screenshot(ctx, "multi-values.png");
                 }
             }
             54 | 70 => {}
@@ -19670,11 +19211,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
                 .ok_or("missing child copy snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let verify = |scene: &serde_json::Value, count: usize| -> Result<(), String> {
             let before = recall(20)?;
             let source = &before["groups"][parent];
@@ -19991,12 +19528,7 @@ impl Replay {
                     self.app.viewport.has_turn_grips(),
                     "reacquire the rotated box",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("child-turn.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, "child-turn.png");
             }
             35 => {}
             _ => unreachable!(),
@@ -20162,12 +19694,8 @@ impl Replay {
             37 => key(raw, Key::Y, ctrl),
             _ => unreachable!(),
         }
-        if matches!(n, 12 | 22 | 25 | 34)
-            && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                std::path::PathBuf::from(dir).join(format!("library-kept-{n}.png")),
-            )));
+        if matches!(n, 12 | 22 | 25 | 34) {
+            self.screenshot(ctx, format!("library-kept-{n}.png"));
         }
         Ok(())
     }
@@ -20239,10 +19767,8 @@ impl Replay {
                 )?;
                 if n == 13 {
                     key(raw, Key::Escape, Modifiers::NONE);
-                } else if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("review-part-skins.png"),
-                    )));
+                } else {
+                    self.screenshot(ctx, "review-part-skins.png");
                 }
             }
             21..=23 => click(ctx, raw, n - 21, "qa-review-split")?,
@@ -20336,11 +19862,7 @@ impl Replay {
                         && self.app.panel == crate::app::Panel::Parts,
                     "split result kept the parent selected",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("split-parts.png"),
-                    )));
-                }
+                self.screenshot(ctx, "split-parts.png");
             }
             13 => key(raw, Key::Z, ctrl),
             15 => {
@@ -20428,11 +19950,7 @@ impl Replay {
             11 => {
                 state(false,false)?;
                 check(self.app.edit_path == ["Room"] && self.app.selected == [self.app.outliner_groups[2].id.clone()], "picked one part")?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("parts-panel.png"),
-                    )));
-                }
+                self.screenshot(ctx, "parts-panel.png");
             }
             12..=14 | 16..=18 => click(ctx,raw,n-if n<16 {12} else {16},
                 &format!("qa-part-state-{}", self.app.outliner_groups[2].id))?,
@@ -20531,9 +20049,7 @@ impl Replay {
                         }),
                     "window selects the face with only its visible edges",
                 )?;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    self.path.with_file_name(file).with_extension("png"),
-                )));
+                self.screenshot(ctx, std::path::Path::new(file).with_extension("png"));
             }
             9 => key(raw, Key::M, Modifiers::NONE),
             10 => raw.modifiers = ctrl,
@@ -20631,9 +20147,7 @@ impl Replay {
                 )?;
                 let scene = self.stored_view_scene()?;
                 ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    self.path.with_file_name("selection-endpoint.png"),
-                )));
+                self.screenshot(ctx, "selection-endpoint.png");
             }
             19..=21 => click(ctx, raw, n - 19, "qa-context-group")?,
             22 => {
@@ -20693,11 +20207,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
                 .ok_or("missing local history snapshot")
         };
-        let capture = |suffix: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{suffix}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let pick = || -> Result<_, String> {
             let p = self
                 .app
@@ -21005,11 +20515,10 @@ impl Replay {
                 .ok_or("missing mixed group snapshot")
         };
         let capture = |suffix: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path
-                    .with_file_name(file)
-                    .with_extension(format!("{suffix}.png")),
-            )))
+            self.screenshot(
+                ctx,
+                std::path::Path::new(file).with_extension(format!("{suffix}.png")),
+            )
         };
         let wrapper = || -> Result<(), String> {
             let rows = &self.app.outliner_groups;
@@ -21295,11 +20804,7 @@ impl Replay {
                 self.app.dirty
             ]))
         };
-        let capture = |name| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(name),
-            )))
-        };
+        let capture = |name| self.screenshot(ctx, name);
         eprintln!(
             "{file} {n} selected={} local={:?}",
             self.app.selected.len(),
@@ -21492,9 +20997,7 @@ impl Replay {
                     32 => "group-inside.png",
                     _ => "group-component.png",
                 };
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    self.path.with_file_name(name),
-                )));
+                self.screenshot(ctx, name);
             }
             9 | 33 | 49 => {
                 if n == 49 {
@@ -21656,9 +21159,7 @@ impl Replay {
                         }),
                     "window selects one loose edge and the subgroup with a visible face",
                 )?;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    self.path.with_file_name(file).with_extension("png"),
-                )));
+                self.screenshot(ctx, std::path::Path::new(file).with_extension("png"));
             }
             22 => key(raw, Key::M, Modifiers::NONE),
             23 => raw.modifiers = ctrl,
@@ -21927,13 +21428,14 @@ impl Replay {
             22 => key(raw, Key::S, ctrl),
             24 | 29 => self.app.run(ctx, Action::CloseProject),
             26 => self.child_values_cycle(ctx, raw, 46, file)?,
-            28 => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(if nested {
+            28 => self.screenshot(
+                ctx,
+                if nested {
                     "bench-nested-reopened.png"
                 } else {
                     "bench-unique-reopened.png"
-                }),
-            ))),
+                },
+            ),
             8 | 23 | 25 | 30 => {}
             _ => unreachable!(),
         }
@@ -21955,10 +21457,7 @@ impl Replay {
             return Ok(true);
         }
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let capture = |name: &str| {
-            let path = self.path.with_file_name(name.replacen("bench-", prefix, 1));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = |name: &str| self.screenshot(ctx, name.replacen("bench-", prefix, 1));
         // Another catalog scenario can leave a search filter in the shared panel.
         let n = match n {
             7..=12 => {
@@ -22102,11 +21601,7 @@ impl Replay {
                         && self.app.component_placement_active() == (n == 13),
                     "only placeable cards start placement and browsing never writes",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(format!("library-starter-{n}.png")),
-                    )));
-                }
+                self.screenshot(ctx, format!("library-starter-{n}.png"));
             }
             14..=16 => click(ctx, raw, n - 14, "qa-library-search")?,
             17 => raw.events.push(Event::Text("suv".into())),
@@ -22161,11 +21656,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
                 .ok_or("missing mixed replacement snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let state = || -> Result<_, String> {
             Ok(json!([
                 self.stored_view_scene()?,
@@ -22364,11 +21855,7 @@ impl Replay {
         let apply_id = egui::Id::new("qa-library-apply");
         let clear_buttons = || clear_replacement_controls(ctx);
         let check_draft = |stale| check_replacement_draft(ctx, stale);
-        let capture = |name| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(name),
-            )))
-        };
+        let capture = |name| self.screenshot(ctx, name);
         let recall = |name: &str| {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
                 .ok_or("missing replacement snapshot")
@@ -22588,12 +22075,8 @@ impl Replay {
                             == Some([[0., 0., 0.], [if n == 44 { 1. } else { 1.5 }, 1., 0.]]),
                     "replace from inside the group and undo once",
                 )?;
-                if n == 44
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("library-nested-44.png"),
-                    )));
+                if n == 44 {
+                    self.screenshot(ctx, "library-nested-44.png");
                 }
             }
             47 => self.child_values_cycle(ctx, raw, 44, file)?,
@@ -22677,8 +22160,7 @@ impl Replay {
             12..=14 => {
                 click(ctx, raw, n - 12, "qa-library-context-replace")?;
                 if n == 13 {
-                    let shot = self.path.with_file_name(format!("{file}-replace.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(shot)));
+                    self.screenshot(ctx, format!("{file}-replace.png"));
                 }
             }
             15 | 19 => verify(true)?,
@@ -22702,12 +22184,8 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        if matches!(n, 12 | 15 | 32)
-            && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                std::path::PathBuf::from(dir).join(format!("{}-{n}.png",file.trim_end_matches(".fm"))),
-            )));
+        if matches!(n, 12 | 15 | 32) {
+            self.screenshot(ctx, format!("{}-{n}.png", file.trim_end_matches(".fm")));
         }
         Ok(())
     }
@@ -22779,12 +22257,8 @@ impl Replay {
             24..=26 => click(ctx, raw, n - 24, "qa-library-context-select")?,
             _ => unreachable!(),
         }
-        if matches!(n, 8 | 12 | 27)
-            && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                std::path::PathBuf::from(dir).join(format!("library-hidden-{n}.png")),
-            )));
+        if matches!(n, 8 | 12 | 27) {
+            self.screenshot(ctx, format!("library-hidden-{n}.png"));
         }
         Ok(())
     }
@@ -22857,11 +22331,7 @@ impl Replay {
                     self.app.selected == [self.app.objects[0].id.clone()],
                     "select only the renamed definition",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(format!("library-unique-{n}.png")),
-                    )));
-                }
+                self.screenshot(ctx, format!("library-unique-{n}.png"));
             }
             _ => unreachable!(),
         }
@@ -22955,12 +22425,8 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        if matches!(n, 8 | 16 | 32)
-            && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                std::path::PathBuf::from(dir).join(format!("library-insert-{n}.png")),
-            )));
+        if matches!(n, 8 | 16 | 32) {
+            self.screenshot(ctx, format!("library-insert-{n}.png"));
         }
         Ok(())
     }
@@ -23008,11 +22474,7 @@ impl Replay {
                             .all(|o| self.app.selected.contains(&o.id)),
                     "library chooses two matching children",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(format!("library-{n}.png")),
-                    )));
-                }
+                self.screenshot(ctx, format!("library-{n}.png"));
             }
             8..=10 | 15..=17 => {
                 let first = n >= 15;
@@ -23148,12 +22610,8 @@ impl Replay {
             68 => verify(batch, [true, false])?,
             _ => unreachable!(),
         }
-        if matches!(n, 29 | 45 | 62)
-            && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                std::path::PathBuf::from(dir).join(format!("tree-child-{n}.png")),
-            )));
+        if matches!(n, 29 | 45 | 62) {
+            self.screenshot(ctx, format!("tree-child-{n}.png"));
         }
         Ok(())
     }
@@ -23179,11 +22637,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
                 .ok_or("missing mixed layer snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         eprintln!(
             "{suite} {n} owners={} parts={:?} guides={:?} dimensions={:?} labels={:?}",
             self.app.selected.len(),
@@ -23323,11 +22777,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
                 .ok_or("missing layer assignment snapshot")
         };
-        let capture = |label: &str| {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                self.path.with_file_name(format!("{suite}-{label}.png")),
-            )))
-        };
+        let capture = capture_series(ctx, &self.path, suite);
         let with_rows = suite == "mixed-layer";
         let mixed = |scene: &serde_json::Value| -> Result<(), String> {
             let notes = if with_rows {
@@ -23597,12 +23047,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(label)))
                 .ok_or("missing member-layer snapshot")
         };
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("member-layer-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = capture_series(ctx, &self.path, "member-layer");
         eprintln!(
             "member-layer {n} depth={} selected={:?} parts={:?} error={:?}",
             self.app.edit_path.len(),
@@ -23638,20 +23083,7 @@ impl Replay {
             }
             ctx.data_mut(|d| d.insert_temp(sample, points));
         }
-        for event in &self.step_screenshots {
-            let Event::Screenshot {
-                image, user_data, ..
-            } = event
-            else {
-                continue;
-            };
-            let Some(path) = user_data
-                .data
-                .as_ref()
-                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
-            else {
-                continue;
-            };
+        for (path, image) in screenshots(&self.step_screenshots) {
             let target = match path.file_name().and_then(|s| s.to_str()) {
                 Some("member-layer-Panels.png") => "Panels",
                 Some("member-layer-Trim.png") => "Trim",
@@ -24042,12 +23474,8 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        if matches!(n, 20 | 25 | 31)
-            && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                std::path::PathBuf::from(dir).join(format!("tree-layer-{n}.png")),
-            )));
+        if matches!(n, 20 | 25 | 31) {
+            self.screenshot(ctx, format!("tree-layer-{n}.png"));
         }
         Ok(())
     }
@@ -24117,11 +23545,7 @@ impl Replay {
                 )?;
             }
             15 | 24 | 43 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(format!("tree-paint-{n}.png")),
-                    )));
-                }
+                self.screenshot(ctx, format!("tree-paint-{n}.png"));
             }
             16..=18 => click(ctx, raw, n - 16, "qa-paint-option-Blue")?,
             19 | 23 | 39 | 49 => verify(true)?,
@@ -24233,11 +23657,7 @@ impl Replay {
                             .is_some_and(|(_, msg)| msg.contains('2') && msg.contains('1')),
                     "selection and peer count",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(format!("tree-instances-{n}.png")),
-                    )));
-                }
+                self.screenshot(ctx, format!("tree-instances-{n}.png"));
             }
             12 => key(raw, Key::M, Modifiers::NONE),
             13..=15 => self.pointer(
@@ -24364,12 +23784,8 @@ impl Replay {
                     self.app.selected == [group()?],
                     "destination group selected",
                 )?;
-                if n == 32
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("tree-drop.png"),
-                    )));
+                if n == 32 {
+                    self.screenshot(ctx, "tree-drop.png");
                 }
             }
             25 | 35 => key(raw, Key::Y, ctrl),
@@ -24581,11 +23997,7 @@ impl Replay {
             10 => key(raw, Key::Y, ctrl),
             12..=14 => click(ctx, raw, n - 12, "qa-tree-order")?,
             15 => {
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("tree-isolate.png"),
-                    )));
-                }
+                self.screenshot(ctx, "tree-isolate.png");
             }
             16..=18 => click(ctx, raw, n - 16, "qa-tree-restore")?,
             19 => {}
@@ -24763,11 +24175,7 @@ impl Replay {
                         .is_some_and(|p| p.counts() == [0, 1, 0]),
                     "branch retains exact edge",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join(format!("tree-branch-{n}.png")),
-                    )));
-                }
+                self.screenshot(ctx, format!("tree-branch-{n}.png"));
             }
             34 => key(raw, Key::M, Modifiers::NONE),
             35 => raw.events.push(Event::Text("125mm,0,0".into())),
@@ -24816,13 +24224,7 @@ impl Replay {
                 "numbering follows displayed rows, preserves instance and geometry",
             )
         };
-        let capture = |name: &str| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    std::path::PathBuf::from(dir).join(name),
-                )));
-            }
-        };
+        let capture = |name: &str| self.screenshot(ctx, name);
         eprintln!("{file} {n}");
         match n {
             0 | 2 => self.child_values_cycle(ctx, raw, n, file)?,
@@ -24917,13 +24319,7 @@ impl Replay {
                 "search leaves the selected edge intact",
             )
         };
-        let capture = |name: &str| {
-            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    std::path::PathBuf::from(dir).join(name),
-                )));
-            }
-        };
+        let capture = |name: &str| self.screenshot(ctx, name);
         let moved = |x: f32| {
             let rows = &self.app.objects;
             check(
@@ -25891,12 +25287,7 @@ impl Replay {
                     self.app.editable_child_selection(1),
                     "select nested post again",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let path = std::path::PathBuf::from(dir).join("earlier-rims-child.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        path,
-                    )));
-                }
+                self.screenshot(ctx, "earlier-rims-child.png");
             }
             39 | 46 | 48 => {
                 let mut expected: serde_json::Value = serde_json::from_slice(
@@ -26942,12 +26333,7 @@ impl Replay {
                         && groups[0].definition == groups[3].definition,
                     "reopened child keeps its siblings and shared definition",
                 )?;
-                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join("child-values.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
-                }
+                self.screenshot(ctx, "child-values.png");
             }
             57 => {}
             _ => unreachable!(),
@@ -27068,11 +26454,8 @@ impl Replay {
                     self.app.run(ctx, Action::Isometric);
                     self.app.run(ctx, Action::FitModel);
                 }
-                if n == 30
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir).join(file).with_extension("png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                if n == 30 {
+                    self.screenshot(ctx, std::path::Path::new(file).with_extension("png"));
                 }
             }
             20 => key(raw, Key::Z, ctrl),
@@ -27470,9 +26853,8 @@ impl Replay {
             40 | 44 | 55 => {
                 seam(3.5)?;
                 check(self.app.objects.len()==3 && panel(-2.,-3.),"half turn around picked origin")?;
-                if n==55 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join(format!("{name}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                if n == 55 {
+                    self.screenshot(ctx, format!("{name}.png"));
                 }
             }
             42 => check(panel(1.,2.),"one undo to unrotated panel")?,
@@ -27613,9 +26995,8 @@ impl Replay {
                 if n==61 {
                     key(raw, Key::S, ctrl);
                 }
-                if n==70 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join("copy-values.png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                if n == 70 {
+                    self.screenshot(ctx, "copy-values.png");
                 }
             }
             59 => check(panel(-3., -1.) && !panel(-1., 2.), "undo divided angle")?,
@@ -27766,14 +27147,8 @@ impl Replay {
                         "keep the other instance fixed",
                     )?;
                 }
-                if matches!(n, 13 | 36)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir)
-                        .join(format!("{}-{n}.png", name.trim_end_matches(".fm")));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if matches!(n, 13 | 36) {
+                    self.screenshot(ctx, format!("{}-{n}.png", name.trim_end_matches(".fm")));
                 }
             }
             14 | 43 => key(raw, Key::Z, ctrl),
@@ -27801,8 +27176,7 @@ impl Replay {
         eprintln!("line-continue {n}");
         if n == 33 {
             check(self.app.selected.is_empty(), "unselected divider after reopening")?;
-            let file = path.with_file_name("line-continue-reopened.png");
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+            self.screenshot(ctx, "line-continue-reopened.png");
         }
         match n {
             0 | 29 => {
@@ -27877,13 +27251,8 @@ impl Replay {
                         "end chain on division",
                     )?;
                 }
-                if matches!(n, 18 | 43)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir).join(format!("line-continue-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if matches!(n, 18 | 43) {
+                    self.screenshot(ctx, format!("line-continue-{n}.png"));
                 }
             }
             16 => raw.events.push(Event::Text("2m;500mm;0".into())),
@@ -28024,14 +27393,8 @@ impl Replay {
                         "edited peer after reopen",
                     )?;
                 }
-                if matches!(n, 23 | 52)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file =
-                        std::path::PathBuf::from(dir).join(format!("family-division-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if matches!(n, 23 | 52) {
+                    self.screenshot(ctx, format!("family-division-{n}.png"));
                 }
             }
             18 => raw.events.push(Event::Text("500mm;2m;0".into())),
@@ -28168,15 +27531,8 @@ impl Replay {
                         "two complete intervals",
                     )?;
                 }
-                if phase == 11
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file = std::path::PathBuf::from(dir)
-                        .join(name)
-                        .with_extension("png");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if phase == 11 {
+                    self.screenshot(ctx, std::path::Path::new(name).with_extension("png"));
                 }
             }
             12 => key(raw, Key::Z, ctrl),
@@ -28285,14 +27641,8 @@ impl Replay {
                         .count();
                     check(joint == 4, "one shared crossing")?;
                 }
-                if matches!(n, 26 | 29 | 46)
-                    && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS")
-                {
-                    let file =
-                        std::path::PathBuf::from(dir).join(format!("division-values-{n}.png"));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        file,
-                    )));
+                if matches!(n, 26 | 29 | 46) {
+                    self.screenshot(ctx, format!("division-values-{n}.png"));
                 }
             }
             12 => key(raw, Key::Space, Modifiers::NONE),
@@ -28324,8 +27674,7 @@ impl Replay {
         // Keep both reference faces in view while the triangle is open,
         // previewed, closed and reopened by the length correction.
         if matches!(n, 11 | 14 | 17 | 20) {
-            let file = path.with_file_name(format!("joined-line-values-{n}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+            self.screenshot(ctx, format!("joined-line-values-{n}.png"));
         }
         match n {
             0 | 31 => {

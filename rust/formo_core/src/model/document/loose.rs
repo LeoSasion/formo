@@ -5,11 +5,10 @@ use super::{Document, Patch, Regroup, Removal, Result};
 use crate::model::{
     attributes, fail,
     geometry::{placed, Orientation, Point},
-    topology, Access, Edit, GeometryChange, Mesh, RequestControl,
+    topology, Access, Edit, GeometryChange, Mesh, RequestControl, WORKBENCH_SOURCE,
 };
 use formo_api::{
-    Action, EventEntry, EventOrigin, EventSource, Object, ObjectEdit, Outcome, Reply, Request,
-    Step, TopologyEdit, DEFAULT_LAYER,
+    Action, Object, ObjectEdit, Outcome, Reply, Request, Step, TopologyEdit, DEFAULT_LAYER,
 };
 
 /// Visit a bound face first. For unbound strokes a marked wire must keep
@@ -79,10 +78,6 @@ impl Document {
                 .plan_member_edit(request, previous_motion)
                 .unwrap_or_else(|err| self.ctx.reply().failed(err));
         }
-        let source = EventSource {
-            entry: EventEntry::Workbench,
-            plugin_command: None,
-        };
         let control = RequestControl::default();
         let bound = match request.steps.as_slice() {
             [
@@ -294,15 +289,12 @@ impl Document {
         }
         let ordinary = !eligible && !(array && request.action == Action::Preview);
         let reply = if ordinary && previous_motion.is_none() {
-            self.execute_from(Access::OWNER, request, &control, &source)
+            self.execute_from(Access::OWNER, request, &control, &WORKBENCH_SOURCE)
         } else {
-            crate::model::dispatch_with(
-                self,
+            self.dispatch_workbench(
                 Access::OWNER,
                 request,
-                EventOrigin::Model,
                 &control,
-                &source,
                 if let Some(changes) = previous_motion {
                     super::redraw::motion_mode(changes)
                 } else if array {

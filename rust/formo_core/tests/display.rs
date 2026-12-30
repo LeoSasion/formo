@@ -86,6 +86,133 @@ fn courtyard_draws_both_holes_without_adding_diagonal_edges() {
 }
 
 #[test]
+fn compact_wires_share_only_local_geometry_across_independent_definitions() {
+    use formo_core::model::display::DrawingLimits;
+
+    let limits = DrawingLimits {
+        placements: 6,
+        triangles: 41,
+        edges: 47,
+    };
+    let mut doc = Document::default();
+    doc.bind_drawing(limits).unwrap();
+    let made = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"define_layer","name":"Fixed"},
+            {"op":"define_material","name":"Oak","rgb":[120,90,60]},
+            {"op":"box","size":[1000,500,2000],"as":"post"},
+            {"op":"box","size":[1000,500,2000],"origin":[4000,0,0],"as":"peer"},
+            {"op":"rotate_z","target":{"ref":"peer"},"degrees":90},
+            {"op":"paint","target":{"ref":"peer"},"material":"Oak"},
+            {"op":"assign_layer","target":{"ref":"peer"},"layer":"Fixed"},
+            {"op":"box","size":[1000,500,3000],"origin":[6000,0,0]},
+            {"op":"rectangle","size":[1000,500]},
+            {"op":"polygon","vertices":[[0,0],[1000,0],[0,500]]},
+            {"op":"rectangle","size":[1000,500],"origin":[8000,0,0]},
+            {"op":"add_dimension","target":{"ref":"post"},
+                "binding":{"kind":"span","axis":"z"},"offset":[250,0,0]},
+            {"op":"set_layer_state","name":"Fixed","locked":true}
+        ]),
+    );
+    assert!(made.ok, "{:?}", made.error);
+    let ids = &made.events[0].changes.created;
+    let check = |doc: &Document, height: f64| {
+        let drawing = doc.window_drawing().unwrap();
+        let defs = &drawing.definitions;
+        assert_eq!((drawing.items.len(), defs.len()), (6, 6));
+        for (i, item) in drawing.items.iter().enumerate() {
+            assert_eq!(item.definition, Some(i));
+            assert_eq!(item.object.id, ids[i]);
+            assert_eq!(defs[i].id, ids[i]);
+        }
+        let points = |i: usize| defs[i].points().as_ptr();
+        let twin = if height == 2. { 1 } else { 2 };
+        assert_eq!(points(0), points(twin));
+        assert!(Arc::ptr_eq(&defs[0].triangles, &defs[twin].triangles));
+        assert_ne!(points(1), points(2));
+        assert_eq!(points(3), points(5));
+        assert_eq!((defs[3].points().len(), defs[4].points().len()), (4, 3));
+        let post = &drawing.items[0];
+        let peer = &drawing.items[1];
+        assert!(post.editable && !peer.editable);
+        assert_eq!((post.material, peer.material), (None, Some("Oak")));
+        let pick = defs[1].pick_source(&peer.world);
+        assert_eq!(pick.local_box().1[1], [1., 0.5, 2.]);
+        assert_eq!(
+            pick.local_box().0.transform_point([1., 0., 0.]),
+            [4., 1., 0.]
+        );
+        assert_eq!(post.bounds.unwrap()[1][2], height);
+        assert_eq!(doc.dimension_bindings(0), Some([true; 2]));
+        assert_eq!(drawing.dimensions[0].layout().1, height);
+    };
+    check(&doc, 2.);
+    let before = doc.export_fm();
+    let change = |i: usize| json!([{"op":"set_height","target":{"id":ids[i]},"height":3000}]);
+    assert!(!run(&mut doc, "apply", change(1)).ok);
+    assert_eq!(doc.export_fm(), before);
+    let moved = run(&mut doc, "apply", change(0));
+    assert!(moved.ok, "{:?}", moved.error);
+    check(&doc, 3.);
+    let after = doc.export_fm();
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    check(&doc, 2.);
+    assert_eq!(doc.export_fm(), before);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    check(&doc, 3.);
+    assert_eq!(doc.export_fm(), after);
+    let mut reopened = Document::from_fm(&after).unwrap();
+    reopened.bind_drawing(limits).unwrap();
+    check(&reopened, 3.);
+    assert_eq!(reopened.export_fm(), after);
+}
+
+#[test]
+fn drawing_cache_releases_an_old_surface_when_its_id_becomes_a_repeated_box() {
+    let mut boxes = Document::default();
+    let made = run(
+        &mut boxes,
+        "apply",
+        json!([
+            {"op":"box","size":[1200,500,800]},
+            {"op":"box","size":[1200,500,800],"origin":[2500,0,0]}
+        ]),
+    );
+    assert!(made.ok, "{:?}", made.error);
+    let id = &made.events[0].changes.created[1];
+    let mut other = Document::default();
+    assert!(
+        run(
+            &mut other,
+            "apply",
+            json!([
+                {"op":"polygon","vertices":[[0,0],[1200,0],[0,500]]}
+            ])
+        )
+        .ok
+    );
+    let mut file: Value = serde_json::from_slice(&other.export_fm()).unwrap();
+    file["scene"]["groups"][0]["uid"] = json!(id);
+    let triangle = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let mut cache = DrawingCache::default();
+    let old = triangle.drawing(&mut cache).unwrap();
+    assert_eq!(old.definitions[0].id, id);
+    assert_eq!(old.definitions[0].triangles.len(), 1);
+    let prior = Arc::downgrade(&old.definitions[0].triangles);
+    drop(old);
+    let current = boxes.drawing(&mut cache).unwrap();
+    assert_eq!(current.definitions[1].id, id);
+    assert_eq!(current.definitions[1].triangles.len(), 12);
+    assert!(prior.upgrade().is_none());
+    let restored = triangle.drawing(&mut cache).unwrap();
+    assert_eq!(restored.definitions[0].points().len(), 3);
+    assert_eq!(current.definitions[1].points().len(), 8);
+}
+
+#[test]
 fn shared_columns_keep_one_local_definition_and_composed_frames() {
     let mut doc = example(include_str!("../../../examples/model/place-assembly.json"));
     let mut cache = DrawingCache::default();

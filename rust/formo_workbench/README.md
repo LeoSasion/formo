@@ -40,7 +40,8 @@ The Web build also needs the `wasm32-unknown-unknown` target and a
 ```powershell
 ./.venv/Scripts/python.exe -m pip install fonttools==4.68.0
 rustup target add wasm32-unknown-unknown
-./scripts/build_formo_workbench.ps1
+$desktop = ./scripts/build_formo_workbench.ps1
+$desktop.Path
 ./.venv/Scripts/python.exe scripts/formo_workbench.py --port 8765 --web-dir rust/formo_workbench/dist
 ```
 
@@ -56,8 +57,8 @@ WebGPU cannot start, including on Windows systems where the browser uses
 software WebGL. Both paths run the same modeling commands and renderer.
 If neither graphics path is available, the startup page shows diagnostics
 and offers a retry. To switch to the service-backed Windows client, close
-the browser test tab, keep the service running and start
-`rust/formo_workbench/target/debug/formo_workbench.exe`. Set
+the browser test tab and keep the service running. In a second terminal, run the
+desktop executable at the path printed above. Set
 `FORMO_WORKBENCH_URL` before launching the service-backed client to use another
 local port.
 
@@ -93,8 +94,9 @@ then start both processes from that window's environment.
 ```powershell
 $env:FORMO_WORKBENCH_DESKTOP_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
 $env:FORMO_WORKBENCH_URL = 'http://127.0.0.1:8765'
+$desktop = ./scripts/build_formo_workbench.ps1 -Target Desktop
 Start-Process ./.venv/Scripts/python.exe -ArgumentList 'scripts/formo_workbench.py', '--port', '8765'
-Start-Process ./rust/formo_workbench/target/debug/formo_workbench.exe
+& $desktop.Path
 ```
 
 AI Assistant sends the conversation and explicitly attached image to the chosen
@@ -158,10 +160,10 @@ and press F8 to save the current workbench window as PNG. Set
 `FORMO_QA_COMPACT=1` to start that build at 700 × 500. Leave the screenshot
 setting unset during timed runs.
 
-If the Windows GNU linker cannot write under a checkout path that contains
-non-ASCII characters, set `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP
-'formo-workbench-target'` before building. The script prints the native
-binary's location. The GNU target also needs the corresponding MinGW
+If the Windows GNU linker has trouble with a non-ASCII checkout path,
+use an ASCII-only build directory in this checkout's local `.cargo/config.toml`.
+Reuse an existing [shared cache](../../AGENTS.md#shared-build-cache-on-windows).
+The script returns the executable path. The GNU target needs the corresponding MinGW
 binutils on PATH. The standard Rust MSVC target uses the Visual Studio
 C++ Build Tools.
 

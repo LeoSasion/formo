@@ -17,10 +17,7 @@ impl Replay {
         const ITEM: &str = "qa-context-enter";
         let id = egui::Id::new(FILE);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let capture = |name: &str| {
-            let path = self.path.with_file_name(format!("enter-mixed-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "enter-mixed");
         let history = || {
             json!([
                 self.app.modeling.revision(),

@@ -17641,6 +17641,62 @@ fn tree_keys_f2_names_selected_objects_and_never_changes_the_view() {
 }
 
 #[test]
+fn tree_navigation_reaches_clipped_rows_and_extends_back_across_the_list() {
+    let steps: Vec<_> = (0..40)
+        .map(|i| {
+            json!({"op":"rectangle", "size":[1,1], "origin":[2*i,0,0],
+                   "name":format!("Panel {i:02}")})
+        })
+        .collect();
+    let mut t = InputTest::drawing(json!(steps));
+    let before = t.saved_scene();
+    let ids: Vec<_> = t.app.objects.iter().map(|o| o.id.clone()).collect();
+    let visible = |t: &mut InputTest, expected: usize| {
+        // Let the nested scroll area settle after a keyboard jump.
+        for _ in 0..6 {
+            tree_frame(t, vec![], Modifiers::NONE);
+        }
+        // Entity info can repeat the selected name outside the tree. Match
+        // the label against a fresh row position from this frame.
+        let key = egui::Id::new(format!("qa-tree-row-{}", ids[expected]));
+        t.ctx.data_mut(|d| d.remove::<egui::Pos2>(key));
+        let frame = tree_frame(t, vec![], Modifiers::NONE);
+        let pos = t.ctx.data(|d| d.get_temp::<egui::Pos2>(key)).unwrap();
+        assert!(frame.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(label)
+                if label.galley.text() == format!("Panel {expected:02}")
+                && (label.visual_bounding_rect().center().y - pos.y).abs() < 6.)
+        }));
+        frame
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                let egui::Shape::Text(label) = &shape.shape else {
+                    return None;
+                };
+                let text = label.galley.text();
+                text.starts_with("Panel ").then(|| text.to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    click_tree(&mut t, "row", 0, Modifiers::NONE);
+    let first = visible(&mut t, 0);
+    assert!(!first.iter().any(|s| s == "Panel 39"));
+    tree_key(&mut t, Key::End);
+    assert_eq!(t.app.selected, ids[39..]);
+    let last = visible(&mut t, 39);
+    assert!(!last.iter().any(|s| s == "Panel 00"));
+    modified_tree_key(&mut t, Key::Home, Modifiers::SHIFT);
+    assert_eq!(t.app.selected, ids);
+    visible(&mut t, 0);
+    click_tree(&mut t, "row", 1, Modifiers::CTRL);
+    assert_eq!(t.app.selected.len(), ids.len() - 1);
+    assert!(!t.app.selected.contains(&ids[1]));
+    assert!(t.app.selected.contains(&ids[39]));
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
 fn tree_navigation_keyboard_extends_and_shrinks_across_hidden_rows() {
     let mut t = tree_visibility_fixture();
     let before = t.saved_scene();

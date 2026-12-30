@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Native fixed pins. The overlay lives in world space, FM stores definition metres.
 use super::*;
-use formo_api::{Action, Placement, Request, Step, Target, TopologyEdit};
+use formo_api::{Placement, Step, Target, TopologyEdit};
 use glam::DVec3;
 
 pub(super) struct Binding {
@@ -159,9 +159,7 @@ impl Workbench {
             });
             Some([a, b, c, s, d, e, f, t])
         };
-        let mut request = Request::new(Action::Apply);
-        request.base = Some(draft.revision);
-        request.steps.push(Step::EditTopology {
+        let step = Step::EditTopology {
             target: Target::Id { id: draft.id },
             expected: None,
             scope: None,
@@ -171,7 +169,8 @@ impl Workbench {
                 material: draft.material.unwrap_or_default(),
                 uvw,
             },
-        });
+        };
+        let request = crate::native::single_step(draft.revision, step);
         self.submit_native(
             ctx,
             request,

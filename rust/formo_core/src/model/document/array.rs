@@ -4,8 +4,7 @@
 use super::{fail, Document, HistoryEntry, Patch, Result};
 use crate::model::{Access, RequestControl};
 use formo_api::{
-    Action, Changes, EditTargets, Element, EventEntry, EventOrigin, EventSource, MeshHandle,
-    ObjectEdit, Reply, Request, Step, Target,
+    Action, Changes, EditTargets, Element, MeshHandle, ObjectEdit, Reply, Request, Step, Target,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -1199,20 +1198,13 @@ impl Document {
         let bound = self.fm_bound;
         self.fm_bound = batch.original_bound;
         batch.withdraw_previous(self);
-        let source = EventSource {
-            entry: EventEntry::Workbench,
-            plugin_command: None,
-        };
         let guides = guide_copies(&request.steps);
         let local = scoped(&request.steps);
         let family_mode = self.family_mode(&request.steps);
-        let result = crate::model::dispatch_with(
-            self,
+        let result = self.dispatch_workbench(
             access,
             request,
-            EventOrigin::Model,
             &RequestControl::default(),
-            &source,
             if let Some(plan) = &paste {
                 plan.mode()
             } else if !local && !guides {

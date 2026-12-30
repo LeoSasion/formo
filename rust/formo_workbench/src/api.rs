@@ -903,7 +903,7 @@ fn remember_directory(path: &std::path::Path) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn desktop_file_dialog() -> Option<rfd::AsyncFileDialog> {
+pub(crate) fn system_file_dialog() -> Option<rfd::AsyncFileDialog> {
     // A missing injected path in a passive replay is a cancellation. The
     // application's focus guard cannot control a separate OS file chooser.
     if cfg!(test) || (cfg!(feature = "qa-benchmark")
@@ -911,7 +911,12 @@ fn desktop_file_dialog() -> Option<rfd::AsyncFileDialog> {
     {
         return None;
     }
-    let dialog = rfd::AsyncFileDialog::new();
+    Some(rfd::AsyncFileDialog::new())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_file_dialog() -> Option<rfd::AsyncFileDialog> {
+    let dialog = system_file_dialog()?;
     Some(if let Some(directory) = FILE_DIRECTORY.lock().unwrap().as_ref() {
         dialog.set_directory(directory)
     } else {
@@ -1693,6 +1698,7 @@ mod tests {
 
     #[test]
     fn layer_template_no_system_dialog_in_passive_tests() {
+        assert!(system_file_dialog().is_none());
         assert!(desktop_file_dialog().is_none());
     }
 

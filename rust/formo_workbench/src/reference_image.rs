@@ -263,16 +263,15 @@ impl Workbench {
         };
         let anchor = grip.fractions(self.alternate_mode);
         let pictures: Vec<_> = images.iter().map(|p| p.material.clone()).collect();
-        let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(images[0].revision.clone());
-        request.unit = formo_api::Unit::M;
-        request.steps.push(if let [material] = pictures.as_slice() {
+        let base = images[0].revision.clone();
+        let step = if let [material] = pictures.as_slice() {
             formo_api::Step::ScaleReferenceImage {
                 material: material.clone(), anchor: [anchor[0],anchor[1]], factors: [factors[0],factors[1]],
             }
         } else {
             formo_api::Step::ScaleReferenceImages { materials: pictures.clone(), anchor, factors }
-        });
+        };
+        let request = crate::native::single_step(base, step);
         let spec = super::modeling_tools::ScaleInput {
             target: super::modeling_tools::ScaleTarget::Pictures(pictures), grip, uniform: self.scale_uniform, spans,
             original_scale: [1.; 3],
@@ -296,13 +295,12 @@ impl Workbench {
             self.error = Some(self.t("Pick the image again.", "请重新选取图片。").into());
             return;
         }
-        let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(images[0].revision.clone());
-        request.unit = formo_api::Unit::M;
-        request.steps.push(formo_api::Step::RotateReferenceImages {
+        let base = images[0].revision.clone();
+        let step = formo_api::Step::RotateReferenceImages {
             materials: images.into_iter().map(|p| p.material).collect(), pivot: center.position,
             axis: formo_api::RotationAxis::Direction(center.normal), degrees,
-        });
+        };
+        let request = crate::native::single_step(base, step);
         self.pending_gesture = Some(super::Gesture::Idle);
         self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
     }
@@ -319,12 +317,10 @@ impl Workbench {
             return;
         }
         if DVec3::from(delta).length() <= 0.0001 { return; }
-        let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(revision.to_owned());
-        request.unit = formo_api::Unit::M;
-        request.steps.push(formo_api::Step::MoveReferenceImages {
+        let step = formo_api::Step::MoveReferenceImages {
             materials: images.iter().map(|p| p.material.clone()).collect(), delta,
-        });
+        };
+        let request = crate::native::single_step(revision.to_owned(), step);
         self.pending_gesture = Some(super::Gesture::Idle);
         self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
     }
@@ -407,12 +403,15 @@ impl Workbench {
     }
 
     fn set_reference_lock(&mut self, ctx: &Context, pick: SelectedReference, locked: bool) {
-        let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(pick.revision);
+        let base = pick.revision;
         if !locked {
             self.pending_gesture = Some(super::Gesture::ReferenceUnlocked(pick.material.clone()));
         }
-        request.steps.push(formo_api::Step::SetReferenceLock { material: pick.material, locked });
+        let step = formo_api::Step::SetReferenceLock {
+            material: pick.material,
+            locked,
+        };
+        let request = crate::native::single_step(base, step);
         self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
     }
 
@@ -436,11 +435,10 @@ impl Workbench {
         let rows = self.reference_selection();
         if rows.is_empty() || !rows.iter().all(|p| self.can_edit_reference_property(p)) { return; }
         if let [one] = rows { return self.set_reference_lock(ctx, one.clone(), true); }
-        let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(rows[0].revision.clone());
-        request.steps.push(formo_api::Step::LockReferenceImages {
+        let step = formo_api::Step::LockReferenceImages {
             materials: rows.iter().map(|p| p.material.clone()).collect(),
-        });
+        };
+        let request = crate::native::single_step(rows[0].revision.clone(), step);
         self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
     }
 
@@ -470,11 +468,10 @@ impl Workbench {
     pub(super) fn group_reference(&mut self, ctx: &Context, component: Option<String>) {
         let images = self.reference_selection();
         if images.is_empty() || !images.iter().all(|p| self.can_edit_reference_property(p)) { return; }
-        let mut request = formo_api::Request::new(formo_api::Action::Apply);
-        request.base = Some(images[0].revision.clone());
-        request.steps.push(formo_api::Step::GroupReferenceImages {
+        let step = formo_api::Step::GroupReferenceImages {
             materials: images.iter().map(|p| p.material.clone()).collect(), component,
-        });
+        };
+        let request = crate::native::single_step(images[0].revision.clone(), step);
         self.submit_native(ctx, request, api::Update::Edited { select_result: true, line: false });
     }
 
@@ -715,10 +712,7 @@ impl Workbench {
         }
         if apply && let Some(step) = proposal {
             if let Some(step) = step {
-                let mut request = formo_api::Request::new(formo_api::Action::Apply);
-                request.unit = formo_api::Unit::M;
-                request.base = Some(pick.revision.clone());
-                request.steps.push(step);
+                let request = crate::native::single_step(pick.revision.clone(), step);
                 self.submit_native(&ctx, request, api::Update::Edited { select_result: false, line: false });
             }
             return true;

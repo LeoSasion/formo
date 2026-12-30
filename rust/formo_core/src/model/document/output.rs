@@ -4,7 +4,7 @@ use super::{
     display::{FileView, DESKTOP_VIEW_RESERVE},
     Document, Patch,
 };
-use crate::model::{data, hierarchy, Mesh, MAX_NATIVE_FILE_BYTES};
+use crate::model::{data, fm_input::unsupported, hierarchy, Mesh, MAX_NATIVE_FILE_BYTES};
 use std::io::{self, BufWriter, Write};
 
 #[derive(Clone, Copy)]
@@ -36,6 +36,21 @@ impl<W: Write> Write for Limited<W> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// Compare canonical native output against the unread input, one buffered
+/// block at a time. Keep counting after a mismatch so the size limit wins.
+struct NativeProof<'a>(Option<&'a [u8]>);
+
+impl Write for NativeProof<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.and_then(|rest| rest.strip_prefix(buf));
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -79,6 +94,42 @@ impl Patch {
 }
 
 impl Document {
+    pub(super) fn verify_open(
+        &self,
+        bytes: &[u8],
+        repeated_history: bool,
+        limit: usize,
+    ) -> crate::model::Result<usize> {
+        let encode = |writer: &mut dyn Write| {
+            self.write_bounded_snapshot(
+                writer,
+                Encoding::Open { repeated_history },
+                &self.view,
+                limit,
+            )
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::FileTooLarge => too_large(),
+                _ => unsupported(),
+            })
+        };
+        if self.workbench.is_some() {
+            // Only Qt files may use equivalent numbers or a different key order.
+            let mut encoded = Vec::with_capacity(bytes.len());
+            let size = encode(&mut encoded)?;
+            if encoded != bytes && !crate::jsondoc::proof::equivalent(bytes, &encoded) {
+                return Err(unsupported());
+            }
+            Ok(size)
+        } else {
+            let mut proof = NativeProof(Some(bytes));
+            let size = encode(&mut proof)?;
+            if !matches!(proof.0, Some([])) {
+                return Err(unsupported());
+            }
+            Ok(size)
+        }
+    }
+
     /// Hosts may request a smaller budget, never a file larger than the
     /// native reader accepts. Only publish the staged destination on success.
     pub fn write_fm_limited(&self, writer: impl Write, limit: usize) -> io::Result<usize> {
@@ -285,6 +336,28 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_size_error_takes_priority_over_an_earlier_mismatch() {
+        let mut doc = Document::default();
+        for i in 0..3 {
+            doc.plugin_data.insert(
+                format!("formo.plugin.v1/test.p{i}"),
+                serde_json::Value::String("x".repeat(48 * 1024)),
+            );
+        }
+        let mut bytes = doc.export_fm();
+        let size = bytes.len();
+        assert!(size > 128 * 1024);
+        assert_eq!(doc.verify_open(&bytes, false, size).unwrap(), size);
+        let short = doc.verify_open(&bytes[..size - 1], false, size).unwrap_err();
+        assert_eq!(short.code, "unsupported_document");
+        bytes[0] = b' ';
+        let error = doc.verify_open(&bytes, false, size - 1).unwrap_err();
+        assert_eq!(error.code, "fm_size");
+        let error = doc.verify_open(&bytes, false, size).unwrap_err();
+        assert_eq!(error.code, "unsupported_document");
+    }
 
     #[test]
     fn split_solids_charges_replacements_after_reopen() {

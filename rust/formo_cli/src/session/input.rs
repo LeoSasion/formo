@@ -210,6 +210,78 @@ mod tests {
     }
 
     #[test]
+    fn mcp_bounds_compact_arguments_before_dispatch_but_cli_bounds_the_input() {
+        let queue = Pending::default();
+        let mut host = session();
+        let before = host.local.as_ref().unwrap().status();
+        // Expanding the exponents leaves enough room for the original RPC envelope.
+        let args = |pad: usize| {
+            format!(
+                r#"{{"numbers":[{}0],"pad":"{}"}}"#,
+                "1e10,".repeat(32),
+                "x".repeat(pad)
+            )
+        };
+        let compact = |s: &str| {
+            formo_api::read_message(s.as_bytes())
+                .unwrap()
+                .to_string()
+                .len()
+        };
+        let padding = formo_api::MAX_REQUEST_BYTES - compact(&args(0));
+        for extra in [0, 1] {
+            let input = args(padding + extra);
+            assert_eq!(compact(&input), formo_api::MAX_REQUEST_BYTES + extra);
+            for (name, code) in [
+                ("formo_model", "invalid_request"),
+                ("missing", "plugin_command"),
+            ] {
+                assert_eq!(host.call(name, input.as_bytes()).error.unwrap().code, code);
+                let line = format!(
+                    r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{input}}}}}"#
+                );
+                assert!(line.len() < formo_api::MAX_REQUEST_BYTES);
+                let job = queue.receive(line.as_bytes()).unwrap().unwrap();
+                let reply = queue.execute(&mut host, job).unwrap();
+                let error = &reply["result"]["structuredContent"]["error"];
+                assert_eq!(error["code"], if extra == 0 { code } else { "limit" });
+            }
+        }
+        assert_eq!(host.local.as_ref().unwrap().status(), before);
+        assert!(!host.local.as_ref().unwrap().history_state().can_undo);
+    }
+
+    #[test]
+    fn missing_and_null_tool_arguments_follow_the_same_error_path() {
+        let queue = Pending::default();
+        let mut host = session();
+        let before = host.local.as_ref().unwrap().status();
+        for (name, code) in [
+            ("formo_model", "invalid_request"),
+            ("unknown", "plugin_command"),
+        ] {
+            for params in [json!({"name":name}), json!({"name":name,"arguments":null})] {
+                let line =
+                    json!({"jsonrpc":"2.0","id":"reused","method":"tools/call","params":params});
+                let input = queue
+                    .receive(&serde_json::to_vec(&line).unwrap())
+                    .unwrap()
+                    .unwrap();
+                let reply = queue.execute(&mut host, input).unwrap();
+                assert_eq!(reply["id"], "reused");
+                assert_eq!(reply["result"]["structuredContent"]["error"]["code"], code);
+            }
+        }
+        let line = br#"{"jsonrpc":"2.0","id":"reused","method":"tools/call","params":{}}"#;
+        let job = queue.receive(line).unwrap().unwrap();
+        assert_eq!(
+            queue.execute(&mut host, job).unwrap()["error"]["code"],
+            -32602
+        );
+        assert_eq!(host.local.as_ref().unwrap().status(), before);
+    }
+
+    #[test]
     fn typed_ids_only_cancel_pending_calls_and_never_initialize() {
         let queue = Pending::default();
         let mut session = session();

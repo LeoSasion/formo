@@ -69,17 +69,13 @@ impl LayerRows {
     }
 
     pub(super) fn retain(&mut self, layers: &[crate::api::Layer]) {
-        let valid: std::collections::HashSet<_> = layers.iter().map(|l| l.name.as_str()).collect();
-        self.names.retain(|n| valid.contains(n.as_str()));
+        if !self.names.is_empty() || self.anchor.is_some() {
+            let valid: std::collections::HashSet<_> = layers.iter().map(|l| &l.name).collect();
+            self.names.retain(|n| valid.contains(n));
+            self.anchor = self.anchor.take().filter(|n| valid.contains(n));
+        }
         if self.focus.as_ref().is_some_and(|n| !self.names.contains(n)) {
             self.focus = self.names.first().cloned();
-        }
-        if self
-            .anchor
-            .as_ref()
-            .is_some_and(|n| !valid.contains(n.as_str()))
-        {
-            self.anchor = None;
         }
     }
 
@@ -426,6 +422,29 @@ pub(super) fn settings_header(
         },
     );
     ui.separator();
+}
+
+pub(super) fn settings_footer(ui: &mut Ui, id: &'static str, contents: impl FnOnce(&mut Ui)) {
+    egui::TopBottomPanel::bottom(id)
+        .frame(
+            egui::Frame::new()
+                .fill(chrome::colors(ui).panel)
+                .inner_margin(panel_margin(ui, 16)),
+        )
+        .show_inside(ui, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), contents);
+        });
+}
+
+pub(super) fn settings_body(ui: &mut Ui, id: &'static str, contents: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(panel_margin(ui, 20))
+                .show(ui, contents);
+        });
 }
 
 fn settings_style(ui: &mut Ui) {
@@ -872,9 +891,11 @@ impl Workbench {
                     ui.id().with((icon, rect.left() as i32)),
                     Sense::click(),
                 );
-                chrome::paint_control(ui, &response, rect, false);
-                if let Some(image) = self.icons.image(icon, 18.0) {
-                    image.paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
+                if ui.is_rect_visible(rect) {
+                    chrome::paint_control(ui, &response, rect, false);
+                    if let Some(image) = self.icons.image(icon, 18.0) {
+                        image.paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
+                    }
                 }
                 response
             })
@@ -2108,7 +2129,29 @@ impl Workbench {
                 });
                 let can_lock_selected = native_locks && !self.selected.is_empty()
                     && self.can_lock_outliner_rows(ui.ctx());
-                for (id, name, depth, hidden, locked, editable, group, in_context, paint) in rows {
+                // Project large selections once on passive frames. Use live
+                // membership on clicks, keys and touches (a long press can
+                // trigger a context menu even on a frame with no new event).
+                let members = if self.selected.len() + self.hidden_selection.len() > 16
+                    && !rows.is_empty()
+                    && ui.input(|i| {
+                        !i.any_touches() && i.events.iter().all(|event| matches!(event,
+                            egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) | egui::Event::MouseWheel { .. }
+                        ))
+                    })
+                {
+                    use std::collections::HashSet;
+                    let active: HashSet<_> = self.selected.iter().collect();
+                    let hidden: HashSet<_> = self.hidden_selection.iter().collect();
+                    rows.iter()
+                        .map(|(id, ..)| (active.contains(id), hidden.contains(id)))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                for (index, (id, name, depth, hidden, locked, editable, group, in_context, paint))
+                    in rows.into_iter().enumerate()
+                {
                     matched = true;
                     if let Some(head) = headings.remove(&id) {
                         let layer = heading_layers.get(head.name.as_str()).copied();
@@ -2118,10 +2161,10 @@ impl Workbench {
                         if head.folded { continue; }
                     }
                     ui.push_id(&id, |ui| {
-                        let member = self.selected.contains(&id);
-                        let selected = member
-                            || self.hidden_selection.contains(&id)
-                            || self.focused_object.as_ref() == Some(&id);
+                        let (member, hidden_member) = members.get(index).copied().unwrap_or_else(|| {
+                            (self.selected.contains(&id), self.hidden_selection.contains(&id))
+                        });
+                        let selected = member || hidden_member || self.focused_object.as_ref() == Some(&id);
                         let draggable = group && allow_drag && !locked && !self.busy && (!self.is_native() || !hidden);
                         let (_, line) =
                             ui.allocate_space(egui::vec2(ui.available_width(), row_height));
@@ -2135,8 +2178,10 @@ impl Workbench {
                             arrow.widget_info(|| egui::WidgetInfo::selected(
                                 egui::WidgetType::CollapsingHeader, matches.is_none(), open, &name,
                             ));
-                            chrome::paint_control(ui, &arrow, area, false);
-                            chevron(ui.painter(), area.center(), open);
+                            if ui.is_rect_visible(area) {
+                                chrome::paint_control(ui, &arrow, area, false);
+                                chevron(ui.painter(), area.center(), open);
+                            }
                             #[cfg(any(test, feature = "qa-benchmark"))]
                             ui.ctx().data_mut(|d| d.insert_temp(
                                 egui::Id::new(format!("qa-tree-branch-{id}")), area.center(),
@@ -2209,23 +2254,30 @@ impl Workbench {
                             }
                             self.group_drop(ui, &row, rect, Some(&id), &name);
                         }
-                        let center = row.rect.left_center() + egui::vec2(21.0, 0.0);
-                        if let Some(icon) = self.icons.image("tree_cube", 18.0) {
-                            icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(18.0)));
-                        }
-                        let display_name = outliner_display_name(&name);
-                        row_label(
-                            ui,
-                            row.rect,
-                            &display_name,
-                            38.0,
-                            FontId::proportional(text_size),
-                            if editable || (group && !hidden && !locked) {
-                                chrome::colors(ui).ink
-                            } else {
-                                chrome::colors(ui).muted
-                            },
-                        );
+                        // Keep clipped rows focusable and reachable by keyboard and
+                        // accessibility tools, including a pending scroll-to-row.
+                        let row = if ui.is_rect_visible(row.rect) {
+                            let center = row.rect.left_center() + egui::vec2(21.0, 0.0);
+                            if let Some(icon) = self.icons.image("tree_cube", 18.0) {
+                                icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(18.0)));
+                            }
+                            let display_name = outliner_display_name(&name);
+                            row_label(
+                                ui,
+                                row.rect,
+                                &display_name,
+                                38.0,
+                                FontId::proportional(text_size),
+                                if editable || (group && !hidden && !locked) {
+                                    chrome::colors(ui).ink
+                                } else {
+                                    chrome::colors(ui).muted
+                                },
+                            );
+                            row.on_hover_text(display_name.as_ref())
+                        } else {
+                            row
+                        };
                         let controls = rect.with_max_x(rect.right() - 7.0);
                         #[cfg(any(test, feature = "qa-benchmark"))]
                         if ui.is_rect_visible(row_control(controls, 0)) {
@@ -2409,7 +2461,7 @@ impl Workbench {
                                 }
                             }
                         }
-                        chrome::context_menu(&row.on_hover_text(display_name.as_ref())).show(|ui| {
+                        chrome::context_menu(&row).show(|ui| {
                             #[cfg(not(target_arch = "wasm32"))]
                             if self.is_native() && self.edit_instances.is_none()
                                 && self.outliner_groups.iter().any(|g| g.id == id && g.definition.is_some())
@@ -3050,16 +3102,6 @@ impl Workbench {
     }
 
     fn entity_info(&mut self, ui: &mut Ui) {
-        let ids: Vec<_> = self
-            .selected
-            .iter()
-            .chain(&self.hidden_selection)
-            .cloned()
-            .collect();
-        let objects: Vec<_> = ids
-            .iter()
-            .filter_map(|id| self.objects.iter().find(|object| object.id == *id))
-            .collect();
         let curve = self.has_curve_properties();
         let moving_guides = matches!(self.gesture, super::Gesture::MoveGuide { .. });
         let guides = moving_guides || !self.selected_guides.is_empty();
@@ -3067,13 +3109,13 @@ impl Workbench {
         let dimensions = self.annotations.selected_dimensions.len();
         let multi = self.multi_selection_text();
         let selected = self.inspector_selection();
-        let mixed_aids = [ids.len(), self.selected_guides.len(), dimensions, labels]
+        let mixed_aids = [selected.objects, self.selected_guides.len(), dimensions, labels]
             .into_iter()
             .filter(|&count| count > 0)
             .count()
             > 1;
         let multiple_properties =
-            ids.len() > 1 || dimensions > 0 || labels > 0 || guides || multi.is_some();
+            selected.objects > 1 || dimensions > 0 || labels > 0 || guides || multi.is_some();
         let count = if multi.is_some() || mixed_aids {
             Some(selected.label(self.chinese, false))
         } else if dimensions > 0 || labels > 0 {
@@ -3102,7 +3144,11 @@ impl Workbench {
             && !self.materials.is_empty()
             && !curve
             && self.tool != Tool::Move
-            && (ids.is_empty() || matches!(objects.as_slice(), [object] if object.kind == "group"));
+            && (selected.objects == 0 || {
+                let mut objects = self.selected.iter().chain(&self.hidden_selection)
+                    .filter_map(|id| self.selection_objects(id).next());
+                objects.next().is_some_and(|o| o.kind == "group") && objects.next().is_none()
+            });
         if !section_heading(
             ui,
             Section::Entity { prefer_palette },
@@ -3157,7 +3203,7 @@ impl Workbench {
             field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")},None,false);
             return;
         }
-        let resolved_objects = objects.len();
+        let ids: Vec<_> = self.selected.iter().chain(&self.hidden_selection).cloned().collect();
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && !self.local_selection() && (guides || self.has_selected_annotations())
             && self.enabled(Action::AssignLayer, ui.ctx())
@@ -3277,7 +3323,7 @@ impl Workbench {
         // Picking every edge and face of one object may still expose its
         // single-object properties, regardless of the number in the header.
         if multiple_properties {
-            if resolved_objects == ids.len() {
+            if ids.iter().all(|id| self.selection_objects(id).next().is_some()) {
                 ui.scope(|ui| {
                     settings_style(ui);
                     self.selection_properties(ui, &ids);
@@ -3580,9 +3626,7 @@ impl Workbench {
     }
 
     fn selection_properties(&mut self, ui: &mut Ui, ids: &[String]) {
-        let mut objects = ids
-            .iter()
-            .filter_map(|id| self.objects.iter().find(|object| object.id == *id));
+        let mut objects = ids.iter().filter_map(|id| self.selection_objects(id).next());
         let Some(first) = objects.next() else { return };
         let mut layer = Some(first.layer.clone());
         let mut material = Some(first.material.clone());
@@ -3789,9 +3833,8 @@ impl Workbench {
                 .iter()
                 .chain(&self.hidden_selection)
                 .map(|id| {
-                    self.objects
-                        .iter()
-                        .find(|object| object.id == *id)
+                    self.selection_objects(id)
+                        .next()
                         .and_then(|object| object.material.as_deref())
                 });
             objects
@@ -3869,21 +3912,10 @@ impl Workbench {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    for material in self.materials.clone() {
-                        let active = active_material.as_ref() == Some(&material.name);
-                        let image = material
-                            .texture
-                            .as_deref()
-                            .and_then(|id| self.material_image(ui.ctx(), id));
-                        if swatch(
-                            ui,
-                            &material,
-                            image.as_ref(),
-                            active,
-                            self.session.is_some() && !self.busy,
-                            cell_width,
-                        ) {
-                            chosen = Some(material.name.clone());
+                    for i in 0..self.materials.len() {
+                        let active = active_material.as_ref() == Some(&self.materials[i].name);
+                        if swatch(ui, self, i, active, cell_width) {
+                            chosen = Some(self.materials[i].name.clone());
                         }
                     }
                 });
@@ -3937,6 +3969,168 @@ fn outliner_display_name(name: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     std::borrow::Cow::Borrowed(name)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn inspector_multiselect_keeps_row_order_and_tracks_replaced_objects() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, String::new()).unwrap();
+    let row = |id: &str, kind: &str, hidden: bool| {
+        serde_json::from_value::<crate::api::Object>(json!({
+            "id": id, "name": id, "kind": kind, "layer": "Default",
+            "hidden": hidden, "locked": false, "editable": !hidden,
+        })).unwrap()
+    };
+    app.objects = vec![row("a", "group", false), row("b", "group", true)];
+    app.selected = vec!["a".into()];
+    app.hidden_selection = vec!["b".into()];
+    assert!(app.selection_objects("b").next().unwrap().hidden);
+    assert!(app.layer_owner_rows.get().is_none());
+
+    app.native = Some(crate::native::Projects::default());
+    assert!(app.selection_objects("b").next().unwrap().hidden);
+    assert!(app.selection_objects("missing").next().is_none());
+    assert!(app.layer_owner_rows.get().is_some());
+    app.apply_snapshot(crate::api::Snapshot {
+        session: "rows".into(),
+        objects: Some(vec![row("b", "group", false), row("a", "group", false)]),
+        ..Default::default()
+    }, Update::Opened, None);
+    app.selected = vec!["a".into(), "b".into()];
+    app.busy = false;
+    assert!(!app.selection_objects("b").next().unwrap().hidden);
+    assert!(app.can_lock_outliner_rows(&ctx));
+
+    // Placement updates retain the row indices, but replace the row values.
+    app.apply_snapshot(crate::api::Snapshot {
+        session: "rows".into(),
+        placement_only: true,
+        objects: Some(vec![row("b", "group", true)]),
+        ..Default::default()
+    }, Update::Edited { select_result: false, line: false }, None);
+    assert!(app.layer_owner_rows.get().is_some());
+    app.selected = vec!["a".into()];
+    app.hidden_selection = vec!["b".into()];
+    assert!(app.selection_objects("b").next().unwrap().hidden);
+    assert!(!app.selection_objects("a").next().unwrap().hidden);
+
+    // On duplicate IDs the inspector uses the first row, while the lock
+    // control checks whether any matching row is a group.
+    app.apply_snapshot(crate::api::Snapshot {
+        session: "rows".into(),
+        objects: Some(vec![row("a", "face", false), row("a", "group", false)]),
+        ..Default::default()
+    }, Update::Opened, None);
+    app.selected = vec!["a".into(), "a".into()];
+    assert_eq!(app.selection_objects("a").next().unwrap().kind, "face");
+    assert!(app.can_lock_outliner_rows(&ctx));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn paint_palette_loads_a_partial_tile_on_scroll_and_keeps_the_last_button_clickable() {
+    use crate::native::{Job, Projects};
+    use egui::scroll_area::State;
+    use formo_api::{Action, Request, Step, TextureImage};
+
+    let projects = Projects::default();
+    let blank = projects.run(Job::New).unwrap();
+    let mut request = Request::new(Action::Apply);
+    request.base = blank.revision;
+    request.steps.push(Step::DefineMaterial {
+        name: "Tile".into(),
+        rgb: [255; 3],
+    });
+    request.steps.push(Step::SetMaterialTexture {
+        name: "Tile".into(),
+        image: Some(TextureImage {
+            pixels: [2, 1],
+            metres: [1., 0.5],
+            rgba: "/wAA/wD/AP8=".into(),
+        }),
+    });
+    let view = projects
+        .run(Job::Command {
+            session: blank.session,
+            request,
+        })
+        .unwrap();
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    app.native = Some(projects);
+    app.session = Some(view.session);
+    app.busy = false;
+    app.materials = (0..11)
+        .map(|i| Material {
+            name: format!("Paint {i}"),
+            color: [32, 40, 48, 255],
+            texture: None,
+        })
+        .collect();
+    app.materials.push(
+        view.materials
+            .into_iter()
+            .find(|m| m.name == "Tile")
+            .unwrap(),
+    );
+
+    let mut draw = |offset: f32, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(320., 400.))),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    assert_eq!(ui.available_width(), 320.);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let id = ui.make_persistent_id(egui::Id::new("material_palette"));
+                    let mut state = State::load(ctx, id).unwrap_or_default();
+                    state.offset.x = offset;
+                    state.store(ctx, id);
+                    app.materials(ui);
+                    assert_eq!(State::load(ctx, id).unwrap().offset.x, offset);
+                });
+        })
+    };
+    let uploads = |frame: &egui::FullOutput| {
+        frame
+            .textures_delta
+            .set
+            .iter()
+            .filter(|(_, delta)| delta.image.size() == [2, 1])
+            .count()
+    };
+    assert_eq!(uploads(&draw(0., vec![])), 0);
+    // Four 80-point buttons fit. Reveal half the last one, then all of it.
+    assert_eq!(uploads(&draw(600., vec![])), 1);
+    let end = draw(640., vec![]);
+    assert_eq!(uploads(&end), 0);
+    let pos = end
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Tile" => {
+                Some(text.pos + text.galley.size() * 0.5 - Vec2::Y * 44.)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    draw(640., vec![egui::Event::PointerMoved(pos), click(true)]);
+    draw(640., vec![click(false)]);
+    assert!(app.tool == Tool::Paint);
+    assert_eq!(app.paint_material.as_deref(), Some("Tile"));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -4155,7 +4349,9 @@ fn row_response(
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
     });
-    chrome::paint_control(ui, &response, rect, selected);
+    if ui.is_rect_visible(rect) {
+        chrome::paint_control(ui, &response, rect, selected);
+    }
     if response.gained_focus() && !ui.clip_rect().contains_rect(rect) {
         response.scroll_to_me(None);
     }
@@ -4276,16 +4472,14 @@ fn material_color(material: &Material) -> Color32 {
 
 fn swatch(
     ui: &mut Ui,
-    material: &Material,
-    image: Option<&egui::TextureHandle>,
+    app: &mut Workbench,
+    index: usize,
     active: bool,
-    enabled: bool,
     width: f32,
 ) -> bool {
-    let font_size = if width < 80.0 { 14.0 } else { 17.0 };
-    let caption =
-        ui.painter()
-            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), chrome::colors(ui).ink);
+    // Keep every button in the scroll layout and keyboard focus order.
+    let enabled = app.session.is_some() && !app.busy;
+    let name = &app.materials[index].name;
     let response = ui.add_enabled(
         enabled,
         egui::Button::new("")
@@ -4293,16 +4487,31 @@ fn swatch(
             .min_size(Vec2::new(width, 94.0)),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, active, &material.name)
+        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, active, name)
     });
+    let response = response.on_hover_text(name);
+    if !ui.is_rect_visible(response.rect) {
+        return response.clicked();
+    }
     let tile = Rect::from_center_size(
         egui::pos2(response.rect.center().x, response.rect.top() + 28.0),
         Vec2::splat(56.0),
     );
+    // The caption alone can be visible at the top of the inspector.
+    let image = if ui.is_rect_visible(tile) {
+        app.materials[index].texture.clone().and_then(|id| app.material_image(ui.ctx(), &id))
+    } else {
+        None
+    };
+    let material = &app.materials[index];
+    let font_size = if width < 80.0 { 14.0 } else { 17.0 };
+    let caption =
+        ui.painter()
+            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), chrome::colors(ui).ink);
     let painter = ui.painter();
     let [r, g, b, a] = material.color;
     if image.is_some() {
-        super::materials::draw_texture_swatch(ui, tile, material.color, image);
+        super::materials::draw_texture_swatch(ui, tile, material.color, image.as_ref());
     } else if a < 255 {
         painter.rect_filled(tile, 0, Color32::WHITE);
         let cell = tile.width() / 7.0;
@@ -4346,7 +4555,7 @@ fn swatch(
     painter
         .with_clip_rect(label_rect)
         .galley(anchor - caption.size() / 2.0, caption, chrome::colors(ui).ink);
-    response.on_hover_text(&material.name).clicked()
+    response.clicked()
 }
 
 #[derive(Clone, Copy, Hash)]

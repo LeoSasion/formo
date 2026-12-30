@@ -91,7 +91,7 @@ Web 的一对独立 Chromium memory-infra 采样捕捉到了回收时刻。上�
 
 ## GPU 正确性补充
 
-实际单视口使用 RTX 或 Windows WARP 时，预览、权威提交、撤销和重建均通过逐帧比对。WARP 有一个可复现的双目标离屏参考图差异：交替绘制两个独立目标时，其中一次烘焙参考画面出现重复平移。冻结 v2 与最终版共 8 次 WARP 对照均复现；两个版本的 8 次 RTX 对照均通过。WARP 的真实预览同 RTX 权威画面仅有 4 / 49,152 个像素超过通道容差，独立参考目标有 2,511 个。故障帧的相机 uniform 与提交值逐字节一致，读回的顶点也只经过一次变换。保留这一离屏双目标限制。[GPU 原始证据及读回图像](../../build/acceptance/workbench-modeling/resource-attribution.zip) · [可随源码携带的证据包](workbench-regressions-basis.zip)
+实际单视口使用 RTX 或 Windows WARP 时，预览、权威提交、撤销和重建均通过逐帧比对。WARP 有一个可复现的双目标离屏参考图差异：交替绘制两个独立目标时，其中一次烘焙参考画面出现重复平移。冻结 v2 与最终版共 8 次 WARP 对照均复现；两个版本的 8 次 RTX 对照均通过。WARP 的真实预览同 RTX 权威画面仅有 4 / 49,152 个像素超过通道容差，独立参考目标有 2,511 个。故障帧的相机 uniform 与提交值逐字节一致，读回的顶点也只经过一次变换。保留这一离屏双目标限制。[随源码提供的证据包](workbench-regressions-basis.zip)包含复现实验资料。开发机另存的 GPU 原始证据及读回图像位于 `build/acceptance/workbench-modeling/resource-attribution.zip`。
 
 ## 正确性与测试边界
 

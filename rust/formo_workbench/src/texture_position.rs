@@ -768,29 +768,18 @@ impl Workbench {
         let mut done = false;
         #[cfg(not(target_arch = "wasm32"))]
         let mut restore = false;
-        egui::TopBottomPanel::bottom("texture_position_footer")
-            .frame(
-                egui::Frame::new()
-                    .fill(chrome::colors(ui).panel)
-                    .inner_margin(super::inspector::panel_margin(ui, 16)),
-            )
-            .show_inside(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    done = ui
-                        .add(
-                            chrome::dialog_primary(self.t("Done", "完成"))
-                                .min_size(Vec2::new(82.0, 36.0)),
-                        )
-                        .clicked();
-                    undo = ui
-                        .add_enabled(
-                            self.texture_position.can_undo(),
-                            chrome::dialog_secondary(self.t("Undo", "撤销"))
-                                .min_size(Vec2::new(76.0, 36.0)),
-                        )
-                        .clicked();
-                });
-            });
+        super::inspector::settings_footer(ui, "texture_position_footer", |ui| {
+            done = ui
+                .add(chrome::dialog_primary(self.t("Done", "完成")).min_size(Vec2::new(82.0, 36.0)))
+                .clicked();
+            undo = ui
+                .add_enabled(
+                    self.texture_position.can_undo(),
+                    chrome::dialog_secondary(self.t("Undo", "撤销"))
+                        .min_size(Vec2::new(76.0, 36.0)),
+                )
+                .clicked();
+        });
         let chinese = self.chinese;
         let t = |en, zh| if chinese { zh } else { en };
         if let Some(draft) = self.texture_position.draft.as_mut() {
@@ -800,89 +789,71 @@ impl Workbench {
                 .iter()
                 .find(|entry| Some(&entry.name) == draft.material.as_ref())
                 .map(|entry| entry.color);
-            egui::ScrollArea::vertical()
-                .id_salt("texture_position_body")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(super::inspector::panel_margin(ui, 20))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 8.0;
-                            let colors = chrome::colors(ui);
-                            ui.label(
-                                RichText::new(t("Texture position", "纹理定位"))
-                                    .font(chrome::medium(19.0)),
+            super::inspector::settings_body(ui, "texture_position_body", |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let colors = chrome::colors(ui);
+                ui.label(
+                    RichText::new(t("Texture position", "纹理定位")).font(chrome::medium(19.0)),
+                );
+                if let Some(object) = object {
+                    ui.colored_label(colors.muted, &object.name);
+                }
+                if let Some(name) = &draft.material {
+                    ui.label(RichText::new(t("Material", "材质")).font(chrome::medium(16.0)));
+                    ui.horizontal(|ui| {
+                        if let Some([r, g, b, a]) = rgba {
+                            let (_, area) = ui.allocate_space(Vec2::splat(38.0));
+                            ui.painter().rect_filled(
+                                area,
+                                0.0,
+                                Color32::from_rgba_unmultiplied(r, g, b, a),
                             );
-                            if let Some(object) = object {
-                                ui.colored_label(colors.muted, &object.name);
-                            }
-                            if let Some(name) = &draft.material {
+                        }
+                        ui.add(egui::Label::new(name).truncate());
+                    });
+                }
+                ui.separator();
+                ui.label(RichText::new(t("Fixed pins", "固定图钉")).font(chrome::medium(16.0)));
+                for (index, (en, zh)) in [
+                    ("Move", "移动"),
+                    ("Scale and rotate", "缩放与旋转"),
+                    ("Scale and shear", "缩放与错切"),
+                    ("Perspective distort", "透视变形"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("●").color(PIN_COLORS[index]));
+                        ui.label(format!("{}  {}", index + 1, t(en, zh)));
+                        if index == 3 {
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new(t("Material", "材质")).font(chrome::medium(16.0)),
+                                    RichText::new(t("Display only", "仅显示"))
+                                        .color(colors.muted)
+                                        .size(13.0),
                                 );
-                                ui.horizontal(|ui| {
-                                    if let Some([r, g, b, a]) = rgba {
-                                        let (_, area) = ui.allocate_space(Vec2::splat(38.0));
-                                        ui.painter().rect_filled(
-                                            area,
-                                            0.0,
-                                            Color32::from_rgba_unmultiplied(r, g, b, a),
-                                        );
-                                    }
-                                    ui.add(egui::Label::new(name).truncate());
-                                });
-                            }
-                            ui.separator();
-                            ui.label(
-                                RichText::new(t("Fixed pins", "固定图钉"))
-                                    .font(chrome::medium(16.0)),
-                            );
-                            for (index, (en, zh)) in [
-                                ("Move", "移动"),
-                                ("Scale and rotate", "缩放与旋转"),
-                                ("Scale and shear", "缩放与错切"),
-                                ("Perspective distort", "透视变形"),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("●").color(PIN_COLORS[index]));
-                                    ui.label(format!("{}  {}", index + 1, t(en, zh)));
-                                    if index == 3 {
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    RichText::new(t("Display only", "仅显示"))
-                                                        .color(colors.muted)
-                                                        .size(13.0),
-                                                );
-                                            },
-                                        );
-                                    }
-                                });
-                            }
-                            ui.separator();
-                            ui.label(
-                                RichText::new(t("Transform", "变换")).font(chrome::medium(16.0)),
-                            );
-                            #[cfg(not(target_arch = "wasm32"))]
-                            if draft.native.as_ref().is_some_and(|b| b.custom) {
-                                restore = ui
-                                    .button(t("Restore default tiling", "恢复默认铺贴"))
-                                    .clicked();
-                            }
-                            ui.horizontal_wrapped(|ui| draft.transform_controls(ui, chinese, false));
-                            ui.colored_label(
-                                colors.muted,
-                                t(
-                                    "The green pin snaps every 15°. Hold Ctrl to rotate freely.",
-                                    "绿钉以 15° 为步长吸附。按住 Ctrl 自由旋转。",
-                                ),
-                            );
-                        });
-                });
+                            });
+                        }
+                    });
+                }
+                ui.separator();
+                ui.label(RichText::new(t("Transform", "变换")).font(chrome::medium(16.0)));
+                #[cfg(not(target_arch = "wasm32"))]
+                if draft.native.as_ref().is_some_and(|b| b.custom) {
+                    restore = ui
+                        .button(t("Restore default tiling", "恢复默认铺贴"))
+                        .clicked();
+                }
+                ui.horizontal_wrapped(|ui| draft.transform_controls(ui, chinese, false));
+                ui.colored_label(
+                    colors.muted,
+                    t(
+                        "The green pin snaps every 15°. Hold Ctrl to rotate freely.",
+                        "绿钉以 15° 为步长吸附。按住 Ctrl 自由旋转。",
+                    ),
+                );
+            });
         } else {
             ui.colored_label(
                 chrome::colors(ui).muted,

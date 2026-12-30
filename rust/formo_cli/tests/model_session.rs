@@ -54,12 +54,16 @@ impl Client {
         message
     }
 
-    fn model(&mut self, recipe: Value) -> Value {
-        let reply = self.rpc(
+    fn model_call(&mut self, recipe: Value) -> Value {
+        self.rpc(
             "tools/call",
             json!({"name":"formo_model","arguments":recipe}),
-        );
-        let result = &reply["result"];
+        )["result"]
+            .take()
+    }
+
+    fn model(&mut self, recipe: Value) -> Value {
+        let result = self.model_call(recipe);
         let text: Value =
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(result["structuredContent"], text);
@@ -165,6 +169,9 @@ fn stdio_and_mcp_are_scoped_and_transactional() {
             denial["result"]["structuredContent"]["error"]["code"],
             "permission"
         );
+        let missing = ro.rpc("tools/call", json!({"name":"formo_model"}));
+        assert_eq!(missing["result"]["isError"], true);
+        assert_eq!(missing["result"], ro.model_call(Value::Null));
         let initial = ro.model(q.clone());
         let preview = ro.model(json!({"version":1,"unit":"mm","action":"preview","steps":recipe}));
         assert_eq!(preview["results"][3]["topology"]["volume_m3"], 3.0);
@@ -190,6 +197,18 @@ fn stdio_and_mcp_are_scoped_and_transactional() {
     let id = &made["events"][0]["changes"]["created"][0];
     assert!(id.as_str().is_some_and(|s| s.len() == 32));
     assert_eq!(id, &made["results"][3]["id"]);
+    let render = cli.model_call(json!({"version":1,"action":"query","steps":[
+        {"op":"render","target":{"id":id},"size":128}
+    ]}));
+    let blocks = render["content"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0]["type"], "text");
+    assert_eq!(blocks[0]["text"], render["structuredContent"].to_string());
+    assert_eq!(render["structuredContent"]["results"][0]["id"], *id);
+    assert_eq!(render["structuredContent"]["results"][0]["png_base64"], "");
+    assert_eq!(blocks[1]["type"], "image");
+    assert_eq!(blocks[1]["mimeType"], "image/png");
+    assert!(blocks[1]["data"].as_str().unwrap().starts_with("iVBOR"));
     assert_eq!(cli.model(apply)["error"]["code"], "conflict");
     let before = cli.model(q.clone());
     let undo = cli.model(json!({"version":1,"action":"undo","base":before["revision"]}));

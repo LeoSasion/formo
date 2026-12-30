@@ -156,7 +156,8 @@ impl Workbench {
         let tx = self.extensions.events.0.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let selected = pollster::block_on(rfd::AsyncFileDialog::new().pick_folder())
+            let selected = api::system_file_dialog()
+                .and_then(|dialog| pollster::block_on(dialog.pick_folder()))
                 .map(|folder| folder.path().to_owned());
             if tx.send(ExtensionEvent::SourceFolder(selected)).is_ok() {
                 ctx.request_repaint();

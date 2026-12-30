@@ -117,12 +117,7 @@ impl Replay {
             49 => Some("restored"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || {
-                let path = self.path.with_file_name(format!("wrap-shell-{label}.png"));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-            })
-        {
+        if !self.capture_step(ctx, "wrap-shell", shot) {
             return Ok(false);
         }
         eprintln!(
@@ -409,12 +404,7 @@ impl Replay {
             66 if copy => Some("both-reopened"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || {
-                let path = self.path.with_file_name(format!("{stem}-{label}.png"));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-            })
-        {
+        if !self.capture_step(ctx, stem, shot) {
             return Ok(false);
         }
         let baseline = || -> Result<Value, String> {

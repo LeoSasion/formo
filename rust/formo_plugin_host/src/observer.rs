@@ -122,7 +122,7 @@ fn deliver(
     // miscount released objects. Reject the whole matching page before the
     // callback. Registration has already checked the two exact schemas.
     if items.iter().any(|e| !e.changes.reparentings.is_empty())
-        && spec.input_schema != EventQuery::schema_with_reparentings()
+        && spec.multiple_parent_changes() != Some(true)
     {
         return Err(Failure::new(
             "resync_required",
