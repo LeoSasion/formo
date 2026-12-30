@@ -531,8 +531,7 @@ impl Document {
         request: formo_api::Request,
         geometry: super::CopiedSelection,
     ) -> formo_api::Reply {
-        use crate::model::{dispatch_with, Access, GestureMode, RequestControl};
-        use formo_api::{EventEntry, EventOrigin, EventSource};
+        use crate::model::{Access, GestureMode, RequestControl};
 
         if let Err(error) = self.check_unique_member_pick(&request, &geometry) {
             return self.ctx.reply().failed(error);
@@ -540,16 +539,10 @@ impl Document {
         let reply = if request.steps.len() == 1 {
             self.execute_gesture(request)
         } else {
-            dispatch_with(
-                self,
+            self.dispatch_workbench(
                 Access::OWNER,
                 request,
-                EventOrigin::Model,
                 &RequestControl::default(),
-                &EventSource {
-                    entry: EventEntry::Workbench,
-                    plugin_command: None,
-                },
                 GestureMode::UniqueMembers,
                 |_, _, _| Ok(false),
             )
@@ -1023,7 +1016,6 @@ impl Document {
         labels: Vec<usize>,
     ) -> formo_api::Reply {
         use crate::model::{Access, GestureMode, RequestControl, batch, dimensions, leaders};
-        use formo_api::{EventEntry, EventOrigin, EventSource};
 
         let request = match self.selection_layer_request(base, &[], &geometry, layer, create, true) {
             Ok(request) => request,
@@ -1046,55 +1038,50 @@ impl Document {
             ));
         }
 
-        let reply = crate::model::dispatch_with(
-            self,
-            Access::OWNER,
-            request,
-            EventOrigin::Model,
-            &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
-            GestureMode::DrawingLayer(layer),
-            |doc, patch, _| {
-                // Existing dimensions can store Layer 0 explicitly. Keep a
-                // same-layer row byte-for-byte, including that representation.
-                let changed = |old: &Option<String>| {
-                    old.as_deref().unwrap_or(formo_api::DEFAULT_LAYER) != layer
-                };
-                let target = batch::layer_label(layer);
-                for &i in &guides {
-                    let row = &doc.guides[i];
-                    if changed(&row.layer) {
-                        let mut next = row.clone();
-                        next.layer = target.clone();
-                        patch.guide_moves.insert(i, next);
+        let reply = self
+            .dispatch_workbench(
+                Access::OWNER,
+                request,
+                &RequestControl::default(),
+                GestureMode::DrawingLayer(layer),
+                |doc, patch, _| {
+                    // Existing dimensions can store Layer 0 explicitly. Keep a
+                    // same-layer row byte-for-byte, including that representation.
+                    let changed = |old: &Option<String>| {
+                        old.as_deref().unwrap_or(formo_api::DEFAULT_LAYER) != layer
+                    };
+                    let target = batch::layer_label(layer);
+                    for &i in &guides {
+                        let row = &doc.guides[i];
+                        if changed(&row.layer) {
+                            let mut next = row.clone();
+                            next.layer = target.clone();
+                            patch.guide_moves.insert(i, next);
+                        }
                     }
-                }
-                let dims: Vec<_> = dimensions
-                    .iter()
-                    .copied()
-                    .filter(|&i| changed(&doc.dimensions[i].layer))
-                    .map(|i| (i, target.clone()))
-                    .collect();
-                if !dims.is_empty() {
-                    patch.dimension_edit = Some(dimensions::Change::Layers(dims));
-                }
-                let label_layers: Vec<_> = labels
-                    .iter()
-                    .copied()
-                    .filter(|&i| changed(&doc.labels[i].layer))
-                    .map(|i| (i, target.clone()))
-                    .collect();
-                if !label_layers.is_empty() {
-                    patch.leader = Some(leaders::Change::Layers(label_layers));
-                }
-                patch.attribute_topics.layers = true;
-                Ok(false)
-            },
-        )
-        .unwrap_or_else(|error| self.ctx.reply().failed(error));
+                    let dims: Vec<_> = dimensions
+                        .iter()
+                        .copied()
+                        .filter(|&i| changed(&doc.dimensions[i].layer))
+                        .map(|i| (i, target.clone()))
+                        .collect();
+                    if !dims.is_empty() {
+                        patch.dimension_edit = Some(dimensions::Change::Layers(dims));
+                    }
+                    let label_layers: Vec<_> = labels
+                        .iter()
+                        .copied()
+                        .filter(|&i| changed(&doc.labels[i].layer))
+                        .map(|i| (i, target.clone()))
+                        .collect();
+                    if !label_layers.is_empty() {
+                        patch.leader = Some(leaders::Change::Layers(label_layers));
+                    }
+                    patch.attribute_topics.layers = true;
+                    Ok(false)
+                },
+            )
+            .unwrap_or_else(|error| self.ctx.reply().failed(error));
         self.bind_pick(
             reply,
             PickKind::AssignLayer { path: Box::default(), geometry },
@@ -1114,26 +1101,20 @@ impl Document {
         create: bool,
     ) -> formo_api::Reply {
         use crate::model::{Access, GestureMode, RequestControl};
-        use formo_api::{EventEntry, EventOrigin, EventSource};
 
         let request = match self.drawing_layer_request(base, layer, create) {
             Ok(request) => request,
             Err(error) => return self.ctx.reply().failed(error),
         };
-        let reply = crate::model::dispatch_with(
-            self,
-            Access::OWNER,
-            request,
-            EventOrigin::Model,
-            &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
-            GestureMode::ReferenceLayer(layer, &materials),
-            |_, _, _| Ok(false),
-        )
-        .unwrap_or_else(|error| self.ctx.reply().failed(error));
+        let reply = self
+            .dispatch_workbench(
+                Access::OWNER,
+                request,
+                &RequestControl::default(),
+                GestureMode::ReferenceLayer(layer, &materials),
+                |_, _, _| Ok(false),
+            )
+            .unwrap_or_else(|error| self.ctx.reply().failed(error));
         if reply.events.is_empty() {
             return reply;
         }

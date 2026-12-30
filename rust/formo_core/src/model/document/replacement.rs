@@ -2,7 +2,7 @@
 //! Switch definition membership without moving or recreating an occurrence.
 use super::super::{Access, GestureMode, RequestControl, data, hierarchy};
 use super::{Creation, Document, Patch, Result, fail, regroup::families};
-use formo_api::{Action, EventEntry, EventOrigin, EventSource, Outcome, Reply, Request};
+use formo_api::{Action, Outcome, Reply, Request};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
@@ -577,16 +577,10 @@ impl Document {
     fn place_definition(&mut self, base: &str, id: &str, origin: [f64; 3], starter: bool) -> Reply {
         let mut request = Request::new(Action::Apply);
         request.base = Some(base.to_owned());
-        crate::model::dispatch_with(
-            self,
+        self.dispatch_workbench(
             Access::OWNER,
             request,
-            EventOrigin::Model,
             &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
             GestureMode::ComponentLibrary,
             |doc, patch, results| {
                 let (embedded, mut row) = if starter {
@@ -640,16 +634,10 @@ impl Document {
     pub fn replace_components(&mut self, base: &str, ids: &[String], source: &str) -> Reply {
         let mut request = Request::new(Action::Apply);
         request.base = Some(base.to_owned());
-        crate::model::dispatch_with(
-            self,
+        self.dispatch_workbench(
             Access::OWNER,
             request,
-            EventOrigin::Model,
             &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
             GestureMode::ComponentLibrary,
             |doc, patch, results| {
                 let plan = Replacement::plan(doc, ids, source)?;

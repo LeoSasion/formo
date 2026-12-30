@@ -2155,6 +2155,9 @@ fn mixed_copy_annotations_first_undo_restores_welded_face_guides_and_exact_annot
         replacement.ok && replacement.events.len() == 1,
         "{replacement:?}"
     );
+    assert_eq!(replacement.events[0].origin, formo_api::EventOrigin::Model);
+    assert_eq!(replacement.events[0].source, event.source);
+    assert!(event.source.plugin_command.is_none());
     let two = d.export_fm();
     assert_copy_annotations(&before, &two, 7);
     for (action, bytes, n) in [

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Explicit top-level removal, independent of viewport selection and undo of creation.
 use super::super::hierarchy::{walk, Embedded, Mount, MountKind};
-use super::super::{attributes::Topics, data, dimensions, Mesh};
+use super::super::{attributes::Topics, data, dimensions, Mesh, WORKBENCH_SOURCE};
 use super::{fail, slots::Slots, Creation, Document, Result};
 use std::collections::{HashMap, HashSet};
 
@@ -101,9 +101,7 @@ impl Document {
         access: crate::model::Access,
         mut request: formo_api::Request,
     ) -> formo_api::Reply {
-        use formo_api::{
-            Action, ElementKind, EventEntry, EventSource, Failure, Step, Target, TopologyEdit,
-        };
+        use formo_api::{Action, ElementKind, Failure, Step, Target, TopologyEdit};
         if !access.read || !access.write || !access.remove {
             return self.ctx.reply().failed(Failure::new(
                 "permission",
@@ -137,13 +135,12 @@ impl Document {
         }
         pick.parts.insert(id.clone(), original);
         let control = crate::model::RequestControl::default();
-        let source = EventSource { entry: EventEntry::Workbench, plugin_command: None };
         // Let the normal dispatcher report an already committed operation
         // before trying to resolve rows that may have since disappeared.
         if request.operation_id.as_deref()
             .is_some_and(|op| self.journal.operation_revision(op).is_some())
         {
-            return self.execute_from(access, request, &control, &source);
+            return self.execute_from(access, request, &control, &WORKBENCH_SOURCE);
         }
         if request.base.as_deref() != Some(self.ctx.revision().as_str()) {
             return self.ctx.reply().failed(Failure::new(
@@ -170,7 +167,7 @@ impl Document {
             Ok(None) => return invalid(),
             Err(error) => return self.ctx.reply().failed(error),
         }
-        let reply = self.execute_from(access, request, &control, &source);
+        let reply = self.execute_from(access, request, &control, &WORKBENCH_SOURCE);
         if let [event] = reply.events.as_slice() {
             if self.live_history_entry(event).is_some() {
                 let patch = &mut self.undo.back_mut().expect("committed cut").patch;
@@ -212,7 +209,7 @@ impl Document {
         retained_dimensions: Vec<usize>,
         retained_labels: Vec<usize>,
     ) -> formo_api::Reply {
-        use formo_api::{Action, EventEntry, EventSource, Failure, Step, Target, TopologyEdit};
+        use formo_api::{Action, Failure, Step, Target, TopologyEdit};
         if !access.read || !access.write || !access.remove {
             return self.ctx.reply().failed(Failure::new(
                 "permission",
@@ -269,7 +266,7 @@ impl Document {
         } else {
             self.execute_from(
                 access, request, &crate::model::RequestControl::default(),
-                &EventSource { entry: EventEntry::Workbench, plugin_command: None },
+                &WORKBENCH_SOURCE,
             )
         };
         if let [event] = reply.events.as_slice() {
@@ -582,9 +579,7 @@ impl Document {
         instances: &[String],
         complete: &[String],
     ) -> formo_api::Reply {
-        use formo_api::{
-            Action, ElementKind, EventEntry, EventSource, Failure, Step, Target, TopologyEdit,
-        };
+        use formo_api::{Action, ElementKind, Failure, Step, Target, TopologyEdit};
         if !access.read || !access.write || !access.remove {
             return self.ctx.reply().failed(Failure::new(
                 "permission",
@@ -647,7 +642,7 @@ impl Document {
         let reply = if groups.is_empty() {
             self.execute_from(
                 access, request, &crate::model::RequestControl::default(),
-                &EventSource { entry: EventEntry::Workbench, plugin_command: None },
+                &WORKBENCH_SOURCE,
             )
         } else {
             self.remove_reviewed_member_selection(access, request, groups, instances)
@@ -746,7 +741,6 @@ impl Document {
         instances: &[String],
     ) -> formo_api::Reply {
         use crate::model::Host;
-        use formo_api::{EventEntry, EventOrigin, EventSource};
         let invalid = || {
             formo_api::Failure::new("selection", "Review the direct children of one open group.")
         };
@@ -756,16 +750,10 @@ impl Document {
         } else {
             crate::model::GestureMode::Normal
         };
-        crate::model::dispatch_with(
-            self,
+        self.dispatch_workbench(
             access,
             request,
-            EventOrigin::Model,
             &crate::model::RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
             mode,
             move |doc, patch, _| {
                 // Revalidate the path in Batch even when no loose element was selected.
@@ -869,7 +857,7 @@ impl Document {
         request: formo_api::Request,
         instances: &[String],
     ) -> formo_api::Reply {
-        use formo_api::{Action, EventEntry, EventOrigin, EventSource, Step};
+        use formo_api::{Action, Step};
         let roots = match request.steps.as_slice() {
             [Step::EditDimension {
                 edit: formo_api::DimensionEdit::Remove { .. },
@@ -906,16 +894,10 @@ impl Document {
                 .reply()
                 .failed(formo_api::Failure::new("limit", "Review fewer instances."));
         }
-        crate::model::dispatch_with(
-            self,
+        self.dispatch_workbench(
             access,
             request,
-            EventOrigin::Model,
             &crate::model::RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
             crate::model::GestureMode::ConfirmedRemoval(instances),
             |_, patch, _| {
                 if whole_only {

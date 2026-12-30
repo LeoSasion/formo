@@ -36,7 +36,7 @@ mod removal;
 pub use removal::GroupRemovalReview;
 mod slots;
 mod visibility;
-use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
+use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result, WORKBENCH_SOURCE};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use output::Encoding;
 pub(super) use regroup::Regroup;
@@ -407,6 +407,27 @@ impl Document {
         source: &formo_api::EventSource,
     ) -> formo_api::Reply {
         super::execute_controlled(self, access, request, control, source)
+    }
+
+    // Each native gesture keeps its own grants and cancellation control.
+    fn dispatch_workbench(
+        &mut self,
+        access: super::Access,
+        request: formo_api::Request,
+        control: &super::RequestControl,
+        mode: super::GestureMode<'_>,
+        after_gesture: impl FnOnce(&mut Self, &mut Patch, &mut Vec<formo_api::Outcome>) -> Result<bool>,
+    ) -> Result<formo_api::Reply> {
+        super::dispatch_with(
+            self,
+            access,
+            request,
+            formo_api::EventOrigin::Model,
+            control,
+            &WORKBENCH_SOURCE,
+            mode,
+            after_gesture,
+        )
     }
 
     fn publish_resources(&mut self, patch: &mut Patch, forward: bool) {

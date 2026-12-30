@@ -9,8 +9,7 @@ use crate::model::{
     Access, GestureMode, RequestControl,
 };
 use formo_api::{
-    Action, EditTargets, EventEntry, EventOrigin, EventSource, Failure, ObjectEdit, Outcome, Reply,
-    Request, Step, Target, TopologyEdit,
+    Action, EditTargets, Failure, ObjectEdit, Outcome, Reply, Request, Step, Target, TopologyEdit,
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -140,16 +139,10 @@ impl Document {
             GestureMode::Normal
         };
         let scale = request.unit.metres();
-        crate::model::dispatch_with(
-            self,
+        self.dispatch_workbench(
             Access::OWNER,
             request,
-            EventOrigin::Model,
             &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
             mode,
             |doc, patch, results| {
                 let result = Outcome::Edited {
@@ -234,16 +227,10 @@ impl Document {
         if seen.is_empty() {
             return Err(invalid());
         }
-        crate::model::dispatch_with(
-            self,
+        self.dispatch_workbench(
             Access::OWNER,
             request,
-            EventOrigin::Model,
             &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
             GestureMode::ChildProperty(path, Some(layer)),
             |doc, patch, results| {
                 if !ids.is_empty() {

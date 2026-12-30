@@ -4,8 +4,7 @@
 use super::{fail, Creation, Document, Host, Patch, Result};
 use crate::model::{hierarchy::Pose, Access, GestureMode, Mesh, RequestControl};
 use formo_api::{
-    Action, ComponentScope, EventEntry, EventOrigin, EventSource, Failure, Object, Reply, Request,
-    Step, Target, DEFAULT_LAYER,
+    Action, ComponentScope, Failure, Object, Reply, Request, Step, Target, DEFAULT_LAYER,
 };
 
 /// Store stable IDs for history and anchor transfer, never draw indices.
@@ -85,20 +84,15 @@ impl Document {
         let drawing = super::redraw::family_profile(&request);
         let mode = self.family_mode(&request.steps);
         let series = super::array::sources(&request.steps);
-        let reply = crate::model::dispatch_with(
-            self,
-            access,
-            request,
-            EventOrigin::Model,
-            &RequestControl::default(),
-            &EventSource {
-                entry: EventEntry::Workbench,
-                plugin_command: None,
-            },
-            mode,
-            |_, _, _| Ok(false),
-        )
-        .unwrap_or_else(|e| self.ctx.reply().failed(e));
+        let reply = self
+            .dispatch_workbench(
+                access,
+                request,
+                &RequestControl::default(),
+                mode,
+                |_, _, _| Ok(false),
+            )
+            .unwrap_or_else(|e| self.ctx.reply().failed(e));
         if !reply.events.is_empty() {
             if let Some(step) = drawing {
                 self.undo.back_mut().expect("committed definition edit").drawing = Some(step);
