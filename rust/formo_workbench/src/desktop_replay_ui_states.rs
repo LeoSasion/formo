@@ -104,10 +104,7 @@ impl Replay {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-ui-target"), pos));
             click(ctx, raw, n - first, "qa-ui-target")
         };
-        let capture = |name: &str| {
-            let path = self.path.with_file_name(format!("ui-states-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "ui-states");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("ui-states {n}");
         match n {

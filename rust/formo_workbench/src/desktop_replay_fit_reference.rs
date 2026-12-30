@@ -28,12 +28,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with("before")))
                 .ok_or("missing picture scene")
         };
-        let capture = |name: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("fit-reference-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "fit-reference");
         let west = [0.75, 0.875, 0.];
         // Pointer placement unprojects screen coordinates. Compare exactly to
         // the saved corners of this axis-aligned pair, not ideal click positions.

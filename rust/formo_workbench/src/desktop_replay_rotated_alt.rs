@@ -23,10 +23,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(name)))
                 .ok_or_else(|| format!("missing {name} at {n}"))
         };
-        let capture = |name: &str| {
-            let path = self.path.with_file_name(format!("rotated-alt-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "rotated-alt");
         let fixed = || {
             check(
                 json!(self.app.viewport.camera_pose()) == recall("camera")?,

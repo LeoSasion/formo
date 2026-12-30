@@ -19,12 +19,7 @@ impl Replay {
         let id = egui::Id::new(FILE);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("soften-faces-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "soften-faces");
         let pair = |x: f32, i: u16, raw: &mut RawInput| -> Result<(), String> {
             let add = i >= 3;
             self.pointer(

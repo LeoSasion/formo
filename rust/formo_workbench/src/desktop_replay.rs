@@ -107,7 +107,7 @@ use formo_core::model::{Document, display::DrawingCache};
 use serde_json::{Value, json};
 use std::{
     io::{Error, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -170,17 +170,87 @@ struct Replay {
     skip: u8,
 }
 
+fn request_screenshot(ctx: &Context, path: PathBuf) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+}
+
+fn capture_series(ctx: &Context, project: &Path, stem: &str) -> impl Fn(&str) + Copy {
+    move |label| request_screenshot(ctx, project.with_file_name(format!("{stem}-{label}.png")))
+}
+
+fn screenshots(events: &[Event]) -> impl Iterator<Item = (&Path, &egui::ColorImage)> {
+    events.iter().filter_map(|event| {
+        let Event::Screenshot {
+            image, user_data, ..
+        } = event
+        else {
+            return None;
+        };
+        let path = user_data.data.as_ref()?.downcast_ref::<PathBuf>()?;
+        Some((path.as_path(), image.as_ref()))
+    })
+}
+
+// A readback can take several frames. Keep the current step, including its
+// open project, until the requested image arrives. The suite timeout still
+// applies if the backend never returns it.
+fn capture_ready(ctx: &Context, events: &[Event], path: PathBuf) -> bool {
+    let pending = egui::Id::new(("replay-capture", &path));
+    if screenshots(events).any(|(file, _)| file == path) {
+        ctx.data_mut(|d| d.remove::<bool>(pending));
+        return true;
+    }
+    if ctx.data(|d| d.get_temp::<bool>(pending)).is_none() {
+        ctx.data_mut(|d| d.insert_temp(pending, true));
+        request_screenshot(ctx, path);
+    }
+    ctx.request_repaint();
+    false
+}
+
+#[test]
+fn replay_capture_waits_for_its_image_without_resending() {
+    let ctx = Context::default();
+    let image = |name: &str| Event::Screenshot {
+        viewport_id: egui::ViewportId::ROOT,
+        user_data: egui::UserData::new(PathBuf::from(name)),
+        image: egui::ColorImage::filled([1, 1], egui::Color32::WHITE).into(),
+    };
+    let frame = |events: &[Event]| {
+        let mut ready = false;
+        let output = ctx.run(Default::default(), |ctx| {
+            ready = capture_ready(ctx, events, "reopened.png".into());
+        });
+        let requests = output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .filter(|c| matches!(c, egui::ViewportCommand::Screenshot(_)))
+            .count();
+        (ready, requests)
+    };
+    assert_eq!(frame(&[]), (false, 1));
+    assert_eq!(frame(&[image("other/reopened.png")]), (false, 0));
+    assert_eq!(frame(&[]), (false, 0));
+    assert_eq!(
+        frame(&[image("other.png"), image("reopened.png")]),
+        (true, 0)
+    );
+    assert_eq!(frame(&[]), (false, 1));
+}
+
 impl Replay {
-    // Screenshots include the current frame's input. Hold this phase for
-    // one frame so the next shortcut cannot change the state being recorded.
-    fn before_shortcut(ctx: &Context, id: egui::Id, capture: impl FnOnce()) -> bool {
-        if ctx.data_mut(|d| d.remove_temp::<bool>(id)).is_some() {
-            return false;
-        }
-        ctx.data_mut(|d| d.insert_temp(id, true));
-        capture();
-        ctx.request_repaint();
-        true
+    // run() verifies the capture directory is the project directory before launch.
+    fn screenshot(&self, ctx: &Context, name: impl AsRef<std::ffi::OsStr>) {
+        let path = self.path.with_file_name(name);
+        request_screenshot(ctx, path);
+    }
+
+    // Wait before injecting the next shortcut or opening a different file.
+    fn capture_step(&self, ctx: &Context, stem: &str, shot: Option<&str>) -> bool {
+        shot.is_none_or(|label| {
+            let path = self.path.with_file_name(format!("{stem}-{label}.png"));
+            capture_ready(ctx, &self.step_screenshots, path)
+        })
     }
 
     // Hold the same short-lived project lock as a backup. The real editor

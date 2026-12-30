@@ -20,10 +20,6 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(name)))
                 .ok_or_else(|| format!("missing {name} at {n}"))
         };
-        let capture = |name: &str| {
-            let path = self.path.with_file_name(format!("mixed-many-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
         let panels = |shift: f32| -> Result<(), String> {
             let session = self.app.session.clone().ok_or("missing session")?;
             let mesh = self
@@ -117,12 +113,13 @@ impl Replay {
         };
         let shot = match n {
             15 => Some("mixed"),
+            16 => Some("released"),
             18 => Some("undo"),
+            26 => Some("move"),
+            31 => Some("reopened"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || capture(label))
-        {
+        if !self.capture_step(ctx, "mixed-many", shot) {
             return Ok(false);
         }
         eprintln!(
@@ -165,10 +162,7 @@ impl Replay {
                 remember("grouped", mixed()?);
                 key(raw, Key::G, ctrl | Modifiers::SHIFT);
             }
-            16 => {
-                remember("flat", released()?);
-                capture("released");
-            }
+            16 => remember("flat", released()?),
             17 => key(raw, Key::Z, ctrl),
             18 => {
                 check(
@@ -205,7 +199,6 @@ impl Replay {
             26 => {
                 panels(0.125)?;
                 remember("moved", self.stored_view_scene()?);
-                capture("move");
                 key(raw, Key::S, ctrl);
             }
             27 => {}
@@ -230,7 +223,6 @@ impl Replay {
                         && self.stored_view_scene()? == recall("moved")?,
                     "reopen the released geometry",
                 )?;
-                capture("reopened");
             }
             _ => unreachable!(),
         }

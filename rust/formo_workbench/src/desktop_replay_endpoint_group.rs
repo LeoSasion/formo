@@ -18,12 +18,7 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
         let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("endpoint-group-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "endpoint-group");
         let remember = |name: &str, value: Value| {
             ctx.data_mut(|d| d.insert_temp(id.with(name), value));
         };

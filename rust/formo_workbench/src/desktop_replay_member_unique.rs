@@ -79,12 +79,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(label)))
                 .ok_or_else(|| format!("missing {label} at {n}"))
         };
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("member-unique-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "member-unique");
         let selected = |scene: &Value, i: usize| {
             let parent = &scene["groups"][1];
             check(

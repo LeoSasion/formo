@@ -152,12 +152,7 @@ impl Replay {
             80 => Some("reopened"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || {
-                let file = path.with_file_name(format!("roof-task-{label}.png"));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
-            })
-        {
+        if !self.capture_step(ctx, "roof-task", shot) {
             return Ok(false);
         }
         eprintln!(

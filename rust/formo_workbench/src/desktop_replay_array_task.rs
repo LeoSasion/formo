@@ -95,12 +95,7 @@ impl Replay {
             99 => Some("reopened"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || {
-                let path = self.path.with_file_name(format!("{STEM}-{label}.png"));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-            })
-        {
+        if !self.capture_step(ctx, STEM, shot) {
             return Ok(false);
         }
         if !matches!(n, 93 | 94 | 100) {

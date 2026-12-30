@@ -24,12 +24,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(name)))
                 .ok_or_else(|| format!("missing {name} at {n}"))
         };
-        let capture = |name: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("rotated-front-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "rotated-front");
         let along = DVec3::X * 1.5;
         let across = DVec3::NEG_Y * 0.75;
         let middle = (along + across) * 0.5;

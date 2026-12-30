@@ -24,12 +24,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(name)))
                 .ok_or_else(|| format!("missing {name} at {n}"))
         };
-        let capture = |name: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("rotated-inset-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "rotated-inset");
         let start = Vec3::new(2., 2., 0.);
         let along = Vec3::new(3f32.sqrt(), 1., 0.);
         let across = Vec3::new(-0.5, 3f32.sqrt() * 0.5, 0.);

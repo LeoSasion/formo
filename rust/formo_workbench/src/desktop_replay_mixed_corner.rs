@@ -20,10 +20,6 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(name)))
                 .ok_or_else(|| format!("missing {name} at {n}"))
         };
-        let capture = |name: &str| {
-            let path = self.path.with_file_name(format!("mixed-corner-{name}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
 
         // A second press on the same pixel must be a new pick, even on a fast adapter.
         if n == 20 {
@@ -126,13 +122,13 @@ impl Replay {
         };
         let shot = match n {
             18 => Some("corner"),
+            19 => Some("blocked"),
             23 => Some("subtracted"),
             24 => Some("released"),
+            31 => Some("reopened"),
             _ => None,
         };
-        if let Some(label) = shot
-            && Self::before_shortcut(ctx, id.with(n), || capture(label))
-        {
+        if !self.capture_step(ctx, "mixed-corner", shot) {
             return Ok(false);
         }
         eprintln!(
@@ -206,7 +202,6 @@ impl Replay {
                     corner()? == recall("pick")?,
                     "disabled shortcut cannot drop the origin or the groups",
                 )?;
-                capture("blocked");
             }
             23 => {
                 check(
@@ -259,7 +254,6 @@ impl Replay {
                         && self.stored_view_scene()? == recall("flat")?,
                     "reopen all three free sheets",
                 )?;
-                capture("reopened");
             }
             _ => unreachable!(),
         }

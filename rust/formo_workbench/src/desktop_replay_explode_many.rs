@@ -25,12 +25,7 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(label)))
                 .ok_or_else(|| format!("missing {label} at {n}"))
         };
-        let capture = |label: &str| {
-            let path = self
-                .path
-                .with_file_name(format!("explode-many-{label}.png"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
-        };
+        let capture = super::capture_series(ctx, &self.path, "explode-many");
         let wrappers = || -> Result<Value, String> {
             let selected = &self.app.selected;
             check(
