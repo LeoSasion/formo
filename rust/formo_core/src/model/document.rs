@@ -459,6 +459,41 @@ impl Document {
         }
     }
 
+    // These exchanges run in the same order on apply, rollback and history replay.
+    fn swap_scene_data(&mut self, patch: &mut Patch) {
+        if let Some(change) = &mut patch.leader {
+            change.toggle(&mut self.labels);
+        }
+        for c in &mut patch.texture_changes {
+            self.textures.swap(c);
+        }
+        if let Some(rows) = &mut patch.reference_images {
+            std::mem::swap(&mut self.reference_images, rows);
+        }
+        if let Some(rows) = &mut patch.site {
+            std::mem::swap(&mut self.site, rows);
+        }
+        if let Some(property) = &mut patch.member_property {
+            property.swap(self);
+        }
+        patch.scene_visibility.toggle(&mut self.objects);
+        if let Some(book) = &mut patch.scenes {
+            std::mem::swap(&mut self.scenes, book);
+        }
+        if let Some(lines) = &mut patch.lines {
+            std::mem::swap(&mut self.lines, lines);
+        }
+        if let Some(patterns) = &mut patch.patterns {
+            std::mem::swap(&mut self.patterns, patterns);
+        }
+        if let Some(bricks) = &mut patch.bricks {
+            std::mem::swap(&mut self.bricks, bricks);
+        }
+        if let Some(rows) = &mut patch.sections {
+            std::mem::swap(&mut self.sections, rows);
+        }
+    }
+
     fn swap_definitions(&mut self, patch: &mut Patch) {
         if patch.family.is_some() {
             self.swap_family(patch);
@@ -568,37 +603,7 @@ impl Document {
                     .any(|row| row.path_ids().next().is_some());
             }
         }
-        if let Some(change) = &mut patch.leader {
-            change.toggle(&mut self.labels);
-        }
-        for c in &mut patch.texture_changes {
-            self.textures.swap(c);
-        }
-        if let Some(rows) = &mut patch.reference_images {
-            std::mem::swap(&mut self.reference_images, rows);
-        }
-        if let Some(rows) = &mut patch.site {
-            std::mem::swap(&mut self.site, rows);
-        }
-        if let Some(property) = &mut patch.member_property {
-            property.swap(self);
-        }
-        patch.scene_visibility.toggle(&mut self.objects);
-        if let Some(book) = &mut patch.scenes {
-            std::mem::swap(&mut self.scenes, book);
-        }
-        if let Some(lines) = &mut patch.lines {
-            std::mem::swap(&mut self.lines, lines);
-        }
-        if let Some(patterns) = &mut patch.patterns {
-            std::mem::swap(&mut self.patterns, patterns);
-        }
-        if let Some(bricks) = &mut patch.bricks {
-            std::mem::swap(&mut self.bricks, bricks);
-        }
-        if let Some(rows) = &mut patch.sections {
-            std::mem::swap(&mut self.sections, rows);
-        }
+        self.swap_scene_data(patch);
         if let Some(change) = &patch.north_deg {
             self.ctx.north_deg = Some(change.after);
         }
@@ -726,37 +731,7 @@ impl Document {
             edit.toggle(&mut self.dimensions);
             self.ctx.has_dimensions = patch.has_anchors;
         }
-        if let Some(change) = &mut patch.leader {
-            change.toggle(&mut self.labels);
-        }
-        for c in &mut patch.texture_changes {
-            self.textures.swap(c);
-        }
-        if let Some(rows) = &mut patch.reference_images {
-            std::mem::swap(&mut self.reference_images, rows);
-        }
-        if let Some(rows) = &mut patch.site {
-            std::mem::swap(&mut self.site, rows);
-        }
-        if let Some(property) = &mut patch.member_property {
-            property.swap(self);
-        }
-        patch.scene_visibility.toggle(&mut self.objects);
-        if let Some(book) = &mut patch.scenes {
-            std::mem::swap(&mut self.scenes, book);
-        }
-        if let Some(lines) = &mut patch.lines {
-            std::mem::swap(&mut self.lines, lines);
-        }
-        if let Some(patterns) = &mut patch.patterns {
-            std::mem::swap(&mut self.patterns, patterns);
-        }
-        if let Some(bricks) = &mut patch.bricks {
-            std::mem::swap(&mut self.bricks, bricks);
-        }
-        if let Some(rows) = &mut patch.sections {
-            std::mem::swap(&mut self.sections, rows);
-        }
+        self.swap_scene_data(patch);
         if let Some(change) = &patch.north_deg {
             self.ctx.north_deg = Some(change.before);
         }
