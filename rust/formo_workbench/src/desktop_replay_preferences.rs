@@ -24218,7 +24218,15 @@ impl Replay {
                 if n < 48 { n - 21 } else { n - 48 },
                 &format!("qa-tree-row-{}", parent()?),
             )?,
-            24 | 51 => key(raw, Key::Enter, Modifiers::NONE),
+            24 => key(raw, Key::Enter, Modifiers::NONE),
+            51 => {
+                // After reopening, double-click the same row, then move into
+                // the viewport before the frame containing mouse-up is drawn.
+                let row = format!("qa-tree-row-{}", parent()?);
+                click(ctx, raw, 1, &row)?;
+                click(ctx, raw, 2, &row)?;
+                raw.events.push(Event::PointerMoved(ctx.content_rect().center()));
+            }
             25 | 52 => {
                 check_fold(false)?;
                 check(self.app.edit_path.len() == 1, "editing group")?;

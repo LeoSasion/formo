@@ -230,7 +230,7 @@ fn selection_press_then_escape_in_one_frame_preserves_edit_scope() {
 
 #[test]
 fn selection_outliner_double_click_uses_the_row_release_before_pointer_drift() {
-    for drift in [false, true] {
+    for dx in [0., -54., -600.] {
         let mut t = grouped_panel();
         let before = t.saved_scene();
         click_tree(&mut t, "row", 0, Modifiers::NONE);
@@ -240,11 +240,101 @@ fn selection_outliner_double_click_uses_the_row_release_before_pointer_drift() {
         let id = egui::Id::new(format!("qa-tree-row-{}", group[0]));
         let pos = t.ctx.data(|data| data.get_temp::<egui::Pos2>(id)).unwrap();
         let mut events = InputTest::modified_block_events(pos, pos, Modifiers::NONE);
-        if drift {
-            events.push(Input::PointerMoved(pos + egui::vec2(-54., 0.)));
+        if dx != 0. {
+            events.push(Input::PointerMoved(pos + egui::vec2(dx, 0.)));
         }
         tree_frame(&mut t, events, Modifiers::NONE);
-        assert_eq!(t.app.python_console.edit_ids, group, "drift {drift}");
+        assert_eq!(t.app.python_console.edit_ids, group, "drift {dx}");
         assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
+fn selection_quick_row_click_does_not_activate_a_control_crossed_after_release() {
+    for control in ["eye", "lock"] {
+        let mut t = grouped_panel();
+        t.app.select([], Modifiers::NONE);
+        t.app.inspector_open = Some(true);
+        t.app.run(&t.ctx, Action::ShowPanel(Panel::Structure));
+        let before = t.saved_scene();
+        let group = t.app.objects[0].id.clone();
+        for _ in 0..2 {
+            tree_frame(&mut t, vec![], Modifiers::NONE);
+        }
+        let point = |item| {
+            let id = egui::Id::new(format!("qa-tree-{item}-{group}"));
+            t.ctx.data(|d| d.get_temp::<egui::Pos2>(id)).unwrap()
+        };
+        let (row, button) = (point("row"), point(control));
+        tree_frame(&mut t, vec![Input::PointerMoved(row)], Modifiers::NONE);
+        let mut events = InputTest::modified_block_events(row, row, Modifiers::NONE);
+        events.push(Input::PointerMoved(row + egui::vec2(18., 0.)));
+        events.push(Input::MouseMoved(egui::vec2(4., 0.)));
+        events.push(Input::PointerMoved(button));
+        tree_frame(&mut t, events, Modifiers::NONE);
+        assert_eq!(t.saved_scene(), before, "{control}");
+        assert_eq!(t.app.selected, [group], "{control}");
+        tree_frame(&mut t, vec![], Modifiers::NONE);
+        assert_eq!(t.ctx.pointer_hover_pos(), Some(button));
+        assert_eq!(t.saved_scene(), before, "{control}");
+    }
+}
+
+#[test]
+fn selection_post_click_hover_yields_to_new_input_and_does_not_split_drags() {
+    let mut t = grouped_panel();
+    let (a, b, c) = (
+        egui::pos2(90., 90.),
+        egui::pos2(330., 90.),
+        egui::pos2(12., 170.),
+    );
+    let mut hook = |events| {
+        let mut input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        eframe::App::raw_input_hook(&mut t.app, &t.ctx, &mut input);
+        input.events
+    };
+    let stroke = |to| {
+        let mut events = InputTest::modified_block_events(a, to, Modifiers::NONE);
+        events.push(Input::PointerMoved(c));
+        events
+    };
+
+    let mut keyed = stroke(a);
+    keyed.push(escape_down());
+    let mut expected = InputTest::modified_block_events(a, a, Modifiers::NONE);
+    expected.push(escape_down());
+    assert_eq!(hook(keyed), expected);
+    assert_eq!(hook(vec![]), [Input::PointerMoved(c)]);
+    assert!(hook(vec![]).is_empty());
+    let drag = stroke(b);
+    assert_eq!(hook(drag.clone()), drag);
+    let mut drag_back = stroke(a);
+    drag_back.insert(2, Input::PointerMoved(b));
+    assert_eq!(hook(drag_back.clone()), drag_back);
+    let mut chord = stroke(a);
+    chord.insert(
+        2,
+        Input::PointerButton {
+            pos: a,
+            button: PointerButton::Middle,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+    );
+    assert_eq!(hook(chord.clone()), chord);
+    for newer in [
+        Input::PointerMoved(b),
+        Input::PointerGone,
+        Input::WindowFocused(false),
+    ] {
+        assert_eq!(
+            hook(stroke(a)),
+            InputTest::modified_block_events(a, a, Modifiers::NONE)
+        );
+        assert_eq!(hook(vec![newer.clone()]), [newer]);
+        assert!(hook(vec![]).is_empty());
     }
 }

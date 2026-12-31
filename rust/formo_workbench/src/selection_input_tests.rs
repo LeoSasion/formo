@@ -200,17 +200,19 @@ impl InputTest {
         modifiers: Modifiers,
     ) -> egui::FullOutput {
         self.time += 0.06;
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(920., 650.),
+            )),
+            events,
+            modifiers,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        eframe::App::raw_input_hook(&mut self.app, &self.ctx, &mut input);
         let output = self.ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(920., 650.),
-                )),
-                events,
-                modifiers,
-                time: Some(self.time),
-                ..Default::default()
-            },
+            input,
             |ctx| {
                 self.app.keyboard(ctx);
                 self.app.status(ctx);
@@ -16960,22 +16962,21 @@ fn tree_drop_tab_respects_parent_and_shift_tab_returns_one_level() {
 
 fn tree_frame(t: &mut InputTest, events: Vec<Input>, modifiers: Modifiers) -> egui::FullOutput {
     t.time += 0.06;
-    let out = t.ctx.run(
-        egui::RawInput {
-            events,
-            modifiers,
-            time: Some(t.time),
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1520., 1250.),
-            )),
-            ..Default::default()
-        },
-        |ctx| {
-            t.app.keyboard(ctx);
-            t.app.inspector(ctx);
-        },
-    );
+    let mut input = egui::RawInput {
+        events,
+        modifiers,
+        time: Some(t.time),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1520., 1250.),
+        )),
+        ..Default::default()
+    };
+    eframe::App::raw_input_hook(&mut t.app, &t.ctx, &mut input);
+    let out = t.ctx.run(input, |ctx| {
+        t.app.keyboard(ctx);
+        t.app.inspector(ctx);
+    });
     t.wait_for_model();
     out
 }

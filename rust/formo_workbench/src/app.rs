@@ -315,6 +315,7 @@ pub struct Workbench {
     edit_path: Vec<String>,
     edit_instances: Option<usize>,
     group_click: Option<(String, egui::Pos2, f64)>,
+    deferred_hover: Option<egui::Pos2>,
     can_undo: bool,
     can_unhide_last: bool,
     can_unhide_all: bool,
@@ -622,6 +623,7 @@ impl Workbench {
             edit_path: Vec::new(),
             edit_instances: None,
             group_click: None,
+            deferred_hover: None,
             part_selection: None,
             selected_guides: Default::default(),
             can_undo: false,
@@ -5766,6 +5768,81 @@ fn scene_strip_reserves_both_controls_and_keeps_the_last_scene_visible() {
 }
 
 impl eframe::App for Workbench {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        use egui::Event::{
+            PointerButton as Button, PointerGone, PointerMoved, Touch, WindowFocused,
+        };
+        use egui::PointerButton::Primary;
+
+        // egui hit-tests a whole input batch at its final pointer position. A
+        // complete click and a later hover can otherwise trigger different
+        // controls. Deliver the hover on the next frame unless superseded.
+        let hover = self.deferred_hover.take();
+        if !raw.focused
+            || raw
+                .events
+                .iter()
+                .any(|e| matches!(e, PointerGone | WindowFocused(false) | Touch { .. }))
+        {
+            return;
+        }
+        if let Some(pos) = hover
+            && !raw
+                .events
+                .iter()
+                .any(|e| matches!(e, PointerMoved(_) | Button { .. }))
+        {
+            raw.events.insert(0, PointerMoved(pos));
+        }
+
+        // Leave drags, held buttons and chords on the normal capture path.
+        let mut buttons = raw
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| match event {
+                Button {
+                    button,
+                    pressed,
+                    pos,
+                    ..
+                } => Some((i, *button, *pressed, *pos)),
+                _ => None,
+            });
+        let Some((down, Primary, true, start)) = buttons.next() else {
+            return;
+        };
+        let Some((up, Primary, false, end)) = buttons.next() else {
+            return;
+        };
+        if up + 1 == raw.events.len()
+            || buttons.next().is_some()
+            || ctx.input(|i| i.pointer.any_down())
+        {
+            return;
+        }
+        let limit = ctx.options(|o| o.input_options.max_click_dist);
+        if start.distance(end) > limit
+            || raw.events[down + 1..up]
+                .iter()
+                .any(|e| matches!(e, PointerMoved(pos) if start.distance(*pos) > limit))
+        {
+            return;
+        }
+        let mut released = false;
+        raw.events.retain(|event| {
+            released |= matches!(event, Button { pressed: false, .. });
+            if released && let PointerMoved(pos) = event {
+                self.deferred_hover = Some(*pos);
+                return false;
+            }
+            true
+        });
+        if self.deferred_hover.is_some() {
+            ctx.request_repaint();
+        }
+    }
+
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
