@@ -2,7 +2,7 @@
 
 [English](locales/en/rust-standalone.md) · [文档导航](development.md) · [架构](architecture.md) · [项目路线图](../ROADMAP.md) · [迁移计划](workbench-rust-migration.md) · [SDK 验收](formo-sdk-acceptance.md) · [命令协议](formo-api.md)
 
-[**0.1.1 Alpha 预发布版**](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.1-alpha)延续 [0.1.0 Alpha](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.0-alpha)（`0e04f327`）的文件兼容范围，优化了大纲、材质色板、图层更新和锁轴拾取。下载 Windows x64 程序包及校验文件，按[首次使用说明](standalone-quickstart.txt)完整解压。程序未签名，干净 Windows 系统的离线验收仍待补。下文包含本地候选包和开发分支的历史验证记录，各自的提交号与证据只适用于对应构建。`D:/formo-validation-9e7c13bc/` 下的记录仅在原验证机可用。
+[**0.1.2 Alpha 预发布版**](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.2-alpha)改进选择、视图导航、数值输入、快捷键和中英文面板排版，文件兼容范围与 [0.1.1 Alpha](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.1-alpha) 相同。下载 Windows x64 程序包及校验文件，按[首次使用说明](standalone-quickstart.txt)完整解压。程序未签名，干净 Windows 系统的离线验收仍待补。下文包含本地候选包和开发分支的历史验证记录，各自的提交号与证据只适用于对应构建。`D:/formo-validation-9e7c13bc/` 下的记录仅在原验证机可用。
 
 首版的交付标准是用户可以在一台没有 Python 的机器上，使用 FORMO 自带的建模视口完成一栋基础建筑。用同一工程验证连续工作，按里程碑记录阻塞，不用迁移函数数量估算完成度。
 
