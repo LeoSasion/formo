@@ -447,6 +447,30 @@ pub(super) fn settings_body(ui: &mut Ui, id: &'static str, contents: impl FnOnce
         });
 }
 
+// The two library headers already have a panel margin. Let the floating
+// scrollbar use that margin instead of covering cards and combo arrows.
+pub(super) fn library_body(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    height: f32,
+    contents: impl FnOnce(&mut Ui),
+) {
+    let (_, body) = ui.allocate_space(Vec2::new(ui.available_width(), height.max(0.)));
+    let scroll = ui.spacing().scroll;
+    let right = (body.right() + scroll.bar_width + scroll.bar_inner_margin)
+        .min(ui.clip_rect().right())
+        .max(body.right());
+    let mut pane = ui.new_child(egui::UiBuilder::new().max_rect(body.with_max_x(right)));
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .min_scrolled_height(0.)
+        .show(&mut pane, |ui| {
+            ui.set_width(body.width());
+            contents(ui);
+        });
+}
+
 fn settings_style(ui: &mut Ui) {
     for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
         ui.style_mut()
@@ -461,8 +485,16 @@ fn settings_style(ui: &mut Ui) {
 }
 
 pub(super) fn field_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
+    field_row_with_label_width(ui, label, (ui.available_width() * 0.38).min(122.0), field);
+}
+
+pub(super) fn field_row_with_label_width(
+    ui: &mut Ui,
+    label: &str,
+    label_width: f32,
+    field: impl FnOnce(&mut Ui),
+) {
     ui.horizontal(|ui| {
-        let label_width = (ui.available_width() * 0.38).min(122.0);
         let height = 38.0;
         ui.allocate_ui_with_layout(
             Vec2::new(label_width, height),
@@ -725,12 +757,16 @@ impl Workbench {
                                     if self.is_native() {
                                         self.native_building(ui);
                                     }
-                                    let short = short_outliner(ui);
+                                    let gap = if compact_outliner(ui) || short_outliner(ui) { 16. } else { 22. };
                                     self.outliner(ui);
-                                    ui.add_space(if short { 6.0 } else { 16.0 });
-                                    self.entity_info(ui);
+                                    ui.add_space(gap);
+                                    ui.scope(|ui| {
+                                        settings_style(ui);
+                                        ui.spacing_mut().button_padding.x = 8.;
+                                        self.entity_info(ui);
+                                    });
                                     if !painting {
-                                        ui.add_space(if short { 6. } else { 16. });
+                                        ui.add_space(gap);
                                         self.materials(ui);
                                     }
                                 }
@@ -1642,15 +1678,13 @@ impl Workbench {
                 ui,
                 self.t("Opacity", "不透明度"),
                 &format!("{opacity}%"),
-                None,
-                false,
             );
         } else if self.edit_path.is_empty() {
             #[cfg(not(target_arch = "wasm32"))]
             let targets = self.layer_style_targets(&layer);
             ui.add_space(7.);
             field_row(ui, self.t("Transparency", "透明度"), |ui| {
-                let compact = ui.available_width() < 194.;
+                let compact = ui.available_width() < if self.chinese { 194. } else { 216. };
                 ui.spacing_mut().item_spacing.x = if compact { 3. } else { 8. };
                 #[cfg(not(target_arch = "wasm32"))]
                 self.layer_transparency_control(ui, &layer, &targets, compact);
@@ -3124,8 +3158,10 @@ impl Workbench {
             > 1;
         let multiple_properties =
             selected.objects > 1 || dimensions > 0 || labels > 0 || guides || multi.is_some();
+        // The outliner already shows the total. Reserve the second heading
+        // for details not described by the rows below.
         let count = if multi.is_some() || mixed_aids {
-            Some(selected.label(self.chinese, false))
+            None
         } else if dimensions > 0 || labels > 0 {
             Some(self.selection_counts_text([0; 3], 0, 0, 0).1)
         } else if guides {
@@ -3134,8 +3170,6 @@ impl Workbench {
                 self.t("Guides", "辅助对象"),
                 self.selected_guides.len().max(1)
             ))
-        } else if selected.items > 1 {
-            Some(selected.label(self.chinese, false))
         } else if curve {
             Some(self.t("1 curve selected", "已选中 1 条曲线").to_owned())
         } else {
@@ -3169,23 +3203,18 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.reference_selection().len() > 1 {
-            field_with_height(ui, self.t("Reference images", "参考图片"),
-                &self.reference_selection().len().to_string(), None, false, 34.);
+            field(ui, self.t("Images", "参考图片"), &self.reference_selection().len().to_string());
             self.picture_layer_field(ui);
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(image) = self.current_reference().cloned() {
-            // Keep both property controls visible below the outliner.
-            let field = |ui: &mut Ui, label: &str, value: &str, dropdown| {
-                field_with_height(ui, label, value, None, dropdown, 34.)
-            };
-            field(ui, self.t("Reference image", "参考图片"), &image.material, false);
+            field(ui, self.t("Image", "参考图片"), &image.material);
             self.picture_layer_field(ui);
             use super::reference_image::Property;
             let allowed = self.can_edit_reference_property(&image);
             let [w,h] = image.size.map(|m| self.reference_dimension(m));
-            let size = field(ui, self.t("Image size", "图片尺寸"), &format!("{w} × {h}"), allowed);
+            let size = value_field(ui, self.t("Image size", "图片尺寸"), &format!("{w} × {h}"), None, allowed);
             #[cfg(feature = "qa-benchmark")]
             if ui.clip_rect().contains(size.rect.center()) {
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-entity-size"), size.rect.center()));
@@ -3194,7 +3223,7 @@ impl Workbench {
                 self.edit_reference_property(image.clone(), Property::Size);
             }
             let percent = format!("{}%", image.opacity);
-            let opacity = field(ui, self.t("Opacity", "不透明度"), &percent, allowed);
+            let opacity = value_field(ui, self.t("Opacity", "不透明度"), &percent, None, allowed);
             #[cfg(feature = "qa-benchmark")]
             if ui.clip_rect().contains(opacity.rect.center()) {
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-entity-opacity"), opacity.rect.center()));
@@ -3205,28 +3234,38 @@ impl Workbench {
             return;
         }
         if let Some((name,symbol,active,frame))=plane {
-            field(ui,self.t("Section plane","剖面"),name,None,false);
-            field(ui,self.t("Symbol","符号"),symbol,None,false);
-            field(ui,self.t("Active cut","剖切"),if active {self.t("On","开启")} else {self.t("Off","关闭")},None,false);
-            field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")},None,false);
+            field(ui,self.t("Section plane","剖面"),name);
+            field(ui,self.t("Symbol","符号"),symbol);
+            field(ui,self.t("Active cut","剖切"),if active {self.t("On","开启")} else {self.t("Off","关闭")});
+            field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")});
             return;
         }
         let ids: Vec<_> = self.selected.iter().chain(&self.hidden_selection).cloned().collect();
+        let local = self.local_selection();
+        // Allow a full line for long translated selections before the first
+        // control. A local pick describes the actual geometry, not its owner.
+        let summary = if local {
+            multi.or_else(|| self.part_selection.as_ref().map(|p| {
+                self.selection_counts_text(p.counts(), 0, 0, 0)
+            }))
+        } else if mixed_aids {
+            Some(multi.unwrap_or_else(|| self.selection_counts_text([0; 3], 0, 0, ids.len())))
+        } else {
+            None
+        };
+        let gap = 14.;
+        if let Some((_, text)) = summary {
+            ui.add_space(6.);
+            ui.add(egui::Label::new(text).wrap());
+            ui.add_space(gap);
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.is_native() && !self.local_selection() && (guides || self.has_selected_annotations())
+        if self.is_native() && (local || guides || self.has_selected_annotations())
             && self.enabled(Action::AssignLayer, ui.ctx())
         {
             self.local_layer_field(ui);
-        }
-        // Mixed annotations can be much wider than the narrow heading.
-        // Keep the breakdown in wrapping content, without changing the controls.
-        if mixed_aids && !self.local_selection() {
-            // A triple-click can pick every edge and face of a mesh. Even
-            // though M can move it as one object, keep the picked row count.
-            if let Some((_, text)) = &multi {
-                ui.label(text.as_str());
-            } else {
-                ui.label(self.selection_counts_text([0; 3], 0, 0, ids.len()).1);
+            if guides || self.has_selected_annotations() {
+                ui.add_space(gap);
             }
         }
         if self.copying_with_annotations() {
@@ -3241,13 +3280,13 @@ impl Workbench {
             ));
         } else if labels > 0 {
             ui.weak(self.t(
-                "M moves text ends with the selection. Anchors stay fixed. Delete reviews all targets.",
-                "M 将文字端与选区一起移动，锚点不动。按 Delete 核对全部目标。",
+                "Text moves with the selection. Anchors stay fixed. Review all targets before deleting.",
+                "文字端随选区移动，锚点不动。删除前请核对全部目标。",
             ));
         } else if guides && !ids.is_empty() {
             ui.weak(self.t(
-                "M moves the selection. Ctrl copies it. Delete reviews the entire selection.",
-                "M 移动选区，Ctrl 切换复制。按 Delete 核对整个选区。",
+                "Press Ctrl during Move to copy. Review the entire selection before deleting.",
+                "移动时按 Ctrl 切换复制。删除前请核对整个选区。",
             ));
         }
         if labels > 0 {
@@ -3255,11 +3294,11 @@ impl Workbench {
                 self.move_fields(ui);
                 return;
             }
-            if !self.local_selection() {
+            if !local {
                 return;
             }
         } else if guides && !ids.is_empty() {
-            if !self.local_selection() {
+            if !local {
                 if matches!(self.gesture, super::Gesture::Move { .. }) {
                     self.move_fields(ui);
                 }
@@ -3270,51 +3309,40 @@ impl Workbench {
                 self.move_fields(ui);
             } else {
                 ui.weak(self.t(
-                    "M moves guides. Q rotates them. Ctrl toggles copy.",
-                    "M 移动辅助对象，Q 旋转，Ctrl 切换复制。",
+                    "Press Ctrl while moving or rotating guides to toggle copy.",
+                    "移动或旋转辅助对象时，按 Ctrl 切换复制。",
                 ));
             }
             return;
         }
-        if self.local_selection() {
-            if let Some((_, text)) = multi {
-                ui.label(text);
-            } else if let Some(p) = self.part_selection.as_deref() {
-                let counts = p.counts();
-                ui.label(if self.chinese {
-                    format!(
-                        "{} 个点 · {} 条边 · {} 个面",
-                        counts[0], counts[1], counts[2]
-                    )
-                } else {
-                    format!(
-                        "Vertices {} · Edges {} · Faces {}",
-                        counts[0], counts[1], counts[2]
-                    )
-                });
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if self.is_native() && self.enabled(Action::AssignLayer, ui.ctx()) {
-                self.local_layer_field(ui);
-            }
+        if local {
             if matches!(self.gesture, super::Gesture::MoveLinked { .. }) {
                 self.move_fields(ui);
             } else if matches!(self.gesture, super::Gesture::MoveBoundary { .. }) {
+                ui.add_space(gap);
                 ui.weak(self.t(
                     "Enter the distance in the status bar.",
                     "请在状态栏输入移动距离。",
                 ));
             } else if let [id] = ids.as_slice() {
+                ui.add_space(gap);
                 if self.tool != Tool::Rotate || !self.has_selected_annotations() {
-                    ui.weak(self.t(
-                        "Press M to move the selected geometry.",
-                        "按 M 联动移动所选几何。",
-                    ));
+                    let key = self.shortcuts.first_label(Action::Tool(Tool::Move), ui.ctx());
+                    if key.is_empty() {
+                        ui.weak(self.t("Use Move to adjust the selection.", "使用移动工具调整所选几何。"));
+                    } else if self.chinese {
+                        ui.weak(format!("按 {key} 联动移动所选几何。"));
+                    } else {
+                        ui.weak(format!("Press {key} to move the selected geometry."));
+                    }
+                    ui.add_space(gap * 0.5);
                 }
                 if ui
                     .add_enabled(
                         !self.busy,
-                        egui::Button::new(self.t("Select whole object", "选择整个对象")),
+                        egui::Button::new(self.t("Select whole object", "选择整个对象"))
+                            .min_size(Vec2::new(0., 34.))
+                            .stroke(Stroke::new(1.0_f32, chrome::colors(ui).line)),
                     )
                     .clicked()
                 {
@@ -3332,10 +3360,7 @@ impl Workbench {
         // single-object properties, regardless of the number in the header.
         if multiple_properties {
             if ids.iter().all(|id| self.selection_objects(id).next().is_some()) {
-                ui.scope(|ui| {
-                    settings_style(ui);
-                    self.selection_properties(ui, &ids);
-                });
+                self.selection_properties(ui, &ids);
             }
             if self.enabled(Action::RenameSelection, ui.ctx()) {
                 self.menu_item(ui, Action::RenameSelection);
@@ -3356,8 +3381,8 @@ impl Workbench {
                 .as_ref()
                 .and_then(|id| self.outliner_groups.iter().find(|group| group.id == *id))
             {
-                field(ui, self.t("Name", "名称"), &group.name, None, false);
-                field(ui, self.t("Layer", "图层"), &group.layer, None, false);
+                field(ui, self.t("Name", "名称"), &group.name);
+                field(ui, self.t("Layer", "图层"), &group.layer);
                 field(
                     ui,
                     self.t("Material", "材质"),
@@ -3365,8 +3390,6 @@ impl Workbench {
                         .material
                         .as_deref()
                         .unwrap_or(self.t("Default", "默认")),
-                    None,
-                    false,
                 );
                 return;
             }
@@ -3384,7 +3407,7 @@ impl Workbench {
         let editable = object.editable || object.hidden;
         let opening_in_menu = object.kind == "group" && !object.hidden && self.selected.len() == 1;
         ui.add_space(4.0);
-        field(ui, self.t("Name", "名称"), &object.name, None, false);
+        field(ui, self.t("Name", "名称"), &object.name);
         if let Some([lo, hi]) = object.bounds {
             for (axis, label) in [
                 self.t("Width", "宽度"),
@@ -3395,13 +3418,13 @@ impl Workbench {
             .enumerate()
             {
                 let value = self.units.length(hi[axis] - lo[axis]);
-                field(ui, label, &value, None, false);
+                field(ui, label, &value);
             }
         }
         if editable {
             self.selection_properties(ui, &[id]);
         } else {
-            field(ui, self.t("Layer", "图层"), &object.layer, None, false);
+            field(ui, self.t("Layer", "图层"), &object.layer);
         }
         if !opening_in_menu {
             self.opening_property(ui);
@@ -3546,7 +3569,7 @@ impl Workbench {
         let current = pictures.iter().all(|p| p.layer == first.layer).then(|| first.layer.clone());
         if !self.enabled(Action::AssignLayer, ui.ctx()) {
             let name = current.as_deref().unwrap_or(self.t("Mixed", "混合"));
-            field_with_height(ui, self.t("Layer", "图层"), name, None, false, 34.);
+            field(ui, self.t("Layer", "图层"), name);
             return;
         }
         let mut id = ui.make_persistent_id(("picture_layer", &self.session, self.modeling.revision()));
@@ -3609,24 +3632,46 @@ impl Workbench {
         self.selection_layer_combo(ui, id, current);
     }
 
+    fn entity_layer_picker(
+        &self, ui: &mut Ui, id: egui::Id, selected: &mut Option<String>, mixed: &str,
+    ) {
+        // Layers can differ only in the suffix. Reveal it even for locked rows.
+        let hint = |ui: &Ui, row: egui::Response, name: &str, inset: f32| {
+            if row.contains_pointer() {
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let width = ui.painter().layout_no_wrap(name.to_owned(), font, ui.visuals().text_color()).size().x;
+                if width + inset > row.rect.width() {
+                    row.on_hover_text(name).on_disabled_hover_text(name);
+                }
+            }
+        };
+        let picker = chrome::combo_box(id)
+            .width(ui.available_width())
+            .truncate()
+            .selected_text(selected.as_deref().unwrap_or(mixed))
+            .show_ui(ui, |ui| {
+                for choice in &self.layers {
+                    ui.add_enabled_ui(choice.visible && !choice.locked, |ui| {
+                        let row = chrome::combo_option(
+                            ui, selected, Some(choice.name.clone()), &choice.name,
+                        );
+                        hint(ui, row, &choice.name, 2. * chrome::SELECTION_LABEL_INSET);
+                    });
+                }
+            });
+        if let Some(name) = selected {
+            let spacing = ui.spacing();
+            let inset = 2. * spacing.button_padding.x + spacing.icon_width + spacing.icon_spacing;
+            hint(ui, picker.response, name, inset);
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn selection_layer_combo(&mut self, ui: &mut Ui, id: egui::Id, current: Option<String>) {
         let mut selected = current.clone();
         // A changed pick closes an open combo before it can target another selection.
-        field_row(ui, self.t("Layer", "图层"), |ui| {
-            chrome::combo_box(id)
-                .width(ui.available_width())
-                .truncate()
-                .selected_text(current.as_deref().unwrap_or(self.t("Mixed", "混合")))
-                .show_ui(ui, |ui| {
-                    for choice in &self.layers {
-                        ui.add_enabled_ui(choice.visible && !choice.locked, |ui| {
-                            chrome::combo_option(
-                                ui, &mut selected, Some(choice.name.clone()), &choice.name,
-                            );
-                        });
-                    }
-                });
+        entity_combo_row(ui, self.t("Layer", "图层"), |ui| {
+            self.entity_layer_picker(ui, id, &mut selected, self.t("Mixed", "混合"));
         });
         if selected != current && let Some(layer) = selected {
             self.edit(ui.ctx(), json!({"op":"object_layer", "ids":self.selected, "layer":layer}));
@@ -3666,23 +3711,9 @@ impl Workbench {
             ));
             #[cfg(not(target_arch = "wasm32"))]
             let layer_id = layer_id.with(&self.python_console.edit_ids);
-            field_row(ui, self.t("Layer", "图层"), |ui| {
+            entity_combo_row(ui, self.t("Layer", "图层"), |ui| {
                 ui.add_enabled_ui(assign, |ui| {
-                    chrome::combo_box(layer_id)
-                        .width(ui.available_width())
-                        .selected_text(layer.as_deref().unwrap_or(mixed))
-                        .show_ui(ui, |ui| {
-                            for choice in &self.layers {
-                                ui.add_enabled_ui(choice.visible && !choice.locked, |ui| {
-                                    chrome::combo_option(
-                                        ui,
-                                        &mut layer,
-                                        Some(choice.name.clone()),
-                                        &choice.name,
-                                    );
-                                });
-                            }
-                        });
+                    self.entity_layer_picker(ui, layer_id, &mut layer, mixed);
                 });
             });
         }
@@ -3698,7 +3729,7 @@ impl Workbench {
             .and_then(Option::as_ref)
             .and_then(|name| self.materials.iter().find(|m| m.name == *name));
         let enabled = writable && !self.busy && !self.materials.is_empty() && self.edit_instances.is_none();
-        let response = field(ui, label, name, paint, enabled);
+        let response = value_field(ui, label, name, paint, enabled);
         if enabled {
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
@@ -3720,7 +3751,7 @@ impl Workbench {
                     self.t("Hide", "隐藏")
                 }
             };
-            field_row(ui, self.t("Visibility", "可见性"), |ui| {
+            entity_combo_row(ui, self.t("Visibility", "可见性"), |ui| {
                 ui.add_enabled_ui(!self.busy, |ui| {
                     chrome::combo_box("selection_visible")
                         .width(ui.available_width())
@@ -3865,16 +3896,9 @@ impl Workbench {
         }
         .map(str::to_owned);
         let mut chosen = None;
-        let gap = if short_outliner(ui) {
-            2.0
-        } else if compact_outliner(ui) {
-            6.0
-        } else {
-            10.0
-        };
         let show_palette = !self.materials.is_empty() || self.tool == Tool::Paint;
         if show_palette {
-            ui.add_space(gap);
+            ui.add_space(10.);
         }
         if self.is_native() && show_palette {
             ui.horizontal_wrapped(|ui| {
@@ -3921,9 +3945,26 @@ impl Workbench {
             ui.add_space(14.);
         }
         if self.materials.is_empty() {
-            ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(chrome::colors(ui).muted));
-            ui.add_space(8.);
-            self.menu_item(ui, Action::MaterialLibrary);
+            // Keep the empty state and its action together. The text can
+            // wrap on narrow panels without pushing the action off-screen.
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 34.),
+                egui::Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.;
+                    ui.spacing_mut().button_padding.x = 8.;
+                    let library = egui::Button::new(action.label(self))
+                        .min_size(Vec2::new(0., 34.))
+                        .frame_when_inactive(false);
+                    if ui.add_enabled(self.enabled(action, ui.ctx()), library).clicked() {
+                        self.run(ui.ctx(), action);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                        let empty = self.t("No materials yet", "暂无材质");
+                        ui.add(egui::Label::new(RichText::new(empty).color(chrome::colors(ui).muted)).wrap());
+                    });
+                },
+            );
             return;
         }
         let cell_width = (ui.available_width() / 4.0).max(60.0);
@@ -4373,9 +4414,7 @@ fn row_response(
     if ui.is_rect_visible(rect) {
         chrome::paint_control(ui, &response, rect, selected);
     }
-    if response.gained_focus() && !ui.clip_rect().contains_rect(rect) {
-        response.scroll_to_me(None);
-    }
+    chrome::reveal_on_focus(ui, &response);
     response
 }
 
@@ -4390,7 +4429,7 @@ pub(super) fn row_text(ui: &Ui, rect: Rect, label: &str, offset: f32, color: Col
     row_label(ui, rect, label, offset, FontId::proportional(16.0), color);
 }
 
-fn row_label(ui: &Ui, rect: Rect, label: &str, offset: f32, font: FontId, color: Color32) {
+pub(super) fn row_label(ui: &Ui, rect: Rect, label: &str, offset: f32, font: FontId, color: Color32) {
     let start = rect.left_center() + Vec2::new(offset, 0.0);
     let mut job = egui::text::LayoutJob::simple(
         label.to_owned(),
@@ -4408,29 +4447,49 @@ fn row_label(ui: &Ui, rect: Rect, label: &str, offset: f32, font: FontId, color:
     );
 }
 
-fn field(
-    ui: &mut Ui,
-    label: &str,
-    value: &str,
-    paint: Option<&Material>,
-    dropdown: bool,
-) -> egui::Response {
-    field_with_height(ui, label, value, paint, dropdown, 41.)
+// Keep the same baseline and value column for measurements and editable properties.
+// A short inspector scrolls as a whole instead of squeezing the measurements.
+fn entity_row(ui: &mut Ui, label: &str) -> (egui::Id, Rect, FontId) {
+    let (id, row) = ui.allocate_space(Vec2::new(ui.available_width(), 41.));
+    let start = row.left() + (row.width() * 0.39).round();
+    let font = FontId::proportional(if compact_outliner(ui) { 16. } else { 17. });
+    let colors = chrome::colors(ui);
+    row_label(ui, row.with_max_x(start - 4.), label, 6., font.clone(), colors.ink);
+    (id, row.with_min_x(start), font)
 }
 
-fn field_with_height(
+fn entity_combo_row(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui)) {
+    let (_, area, _) = entity_row(ui, label);
+    let mut cell = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(area)
+            .layout(egui::Layout::left_to_right(Align::Center)),
+    );
+    cell.spacing_mut().interact_size.y = area.height() - 2.;
+    contents(&mut cell);
+    value_rule(ui, area);
+}
+
+fn value_rule(ui: &Ui, area: Rect) {
+    ui.painter().hline(
+        area.x_range(),
+        area.bottom() - 0.5,
+        Stroke::new(1.0_f32, chrome::colors(ui).field_edge),
+    );
+}
+
+fn field(ui: &mut Ui, label: &str, value: &str) -> egui::Response {
+    value_field(ui, label, value, None, false)
+}
+
+fn value_field(
     ui: &mut Ui,
     label: &str,
     value: &str,
     paint: Option<&Material>,
     dropdown: bool,
-    height: f32,
 ) -> egui::Response {
-    let compact = compact_outliner(ui);
-    let font = FontId::proportional(if compact { 16.0 } else { 17.0 });
-    let (id, row) = ui.allocate_space(egui::vec2(ui.available_width(), height));
-    let start = row.left() + (row.width() * 0.39).round();
-    let area = row.with_min_x(start);
+    let (id, area, font) = entity_row(ui, label);
     let response = ui.interact(
         area,
         id,
@@ -4454,14 +4513,7 @@ fn field_with_height(
         ));
     }
     let painter = ui.painter();
-    let anchor = egui::pos2(start + 7.0, row.center().y);
-    painter.text(
-        egui::pos2(row.left() + 6.0, anchor.y),
-        Align2::LEFT_CENTER,
-        label,
-        font.clone(),
-        chrome::colors(ui).ink,
-    );
+    let anchor = area.left_center() + Vec2::new(7., 0.);
     let icon_offset = if let Some(material) = paint {
         painter.rect_filled(
             Rect::from_center_size(anchor + Vec2::new(8.0, 0.0), Vec2::splat(16.0)),
@@ -4477,12 +4529,8 @@ fn field_with_height(
     } else {
         area
     };
-    row_label(ui, text_area, value, 7.0 + icon_offset, font, chrome::colors(ui).ink);
-    painter.hline(
-        start..=row.right(),
-        row.bottom() - 0.5,
-        Stroke::new(1.0_f32, chrome::colors(ui).field_edge),
-    );
+    row_label(ui, text_area, value, 7. + icon_offset, font, chrome::colors(ui).ink);
+    value_rule(ui, area);
     response.on_hover_text(value)
 }
 

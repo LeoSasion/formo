@@ -372,3 +372,242 @@ fn selection_release_first_click_does_not_borrow_the_next_click_or_its_modifiers
     assert_eq!(part.counts(), [0, 2, 0]);
     assert!(part.edges.contains(&0) && part.edges.contains(&1));
 }
+
+#[test]
+fn entity_info_separates_mixed_selection_from_layer_at_both_workspace_sizes() {
+    let mut t = mixed_closed_selection(true, true, 0.5);
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Structure));
+    let before = t.saved_scene();
+    for pixels in [Vec2::new(1280., 720.), Vec2::new(1920., 1080.)] {
+        for chinese in [true, false] {
+            t.app.chinese = chinese;
+            let mut render = || {
+                t.ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            pixels / t.ctx.zoom_factor(),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        chrome::fit_workspace(ctx);
+                        t.app.inspector(ctx);
+                    },
+                )
+            };
+            for _ in 0..3 {
+                render();
+            }
+            let frame = render();
+            let screen = t.ctx.content_rect();
+            let text = |label: &str| {
+                frame
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            let bounds = s.shape.visual_bounding_rect();
+                            assert!(
+                                s.clip_rect.intersect(screen).contains_rect(bounds),
+                                "{label}"
+                            );
+                            Some(bounds)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let detail = text(&t.app.selection_hint_text().unwrap())[0];
+            let title = text(if chinese {
+                "实体信息"
+            } else {
+                "Entity info"
+            })[0];
+            let layer = text(if chinese { "图层" } else { "Layer" });
+            let layer = layer.last().unwrap();
+            assert!(detail.top() - title.bottom() >= 10., "{title:?} {detail:?}");
+            assert!(layer.top() - detail.bottom() >= 14., "{detail:?} {layer:?}");
+            assert_eq!(
+                text(if chinese {
+                    "已选 2 项"
+                } else {
+                    "2 selected"
+                })
+                .len(),
+                1
+            );
+            let heading = *text(if chinese { "材质" } else { "Materials" })
+                .last()
+                .unwrap();
+            let empty = text(if chinese {
+                "暂无材质"
+            } else {
+                "No materials yet"
+            })[0];
+            let library = text(if chinese {
+                "材质库…"
+            } else {
+                "Material Library…"
+            })[0];
+            // Extra height belongs below the section, not inside its first row.
+            let gap = empty.center().y - heading.center().y;
+            assert!((32.0..=52.0).contains(&gap), "materials row gap {gap}");
+            assert!((empty.center().y - library.center().y).abs() <= 3.);
+            assert!(empty.right() + 8. < library.left());
+        }
+    }
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn entity_info_single_component_keeps_dimension_spacing_and_material_library_access() {
+    for (pixels, zoom) in [
+        (Vec2::new(1024., 640.), 0.875),
+        (Vec2::new(1280., 720.), 0.875),
+        (Vec2::new(1920., 1080.), 1.125),
+    ] {
+        for chinese in [true, false] {
+            check_component_rows(pixels, zoom, chinese);
+        }
+    }
+}
+
+fn check_component_rows(pixels: Vec2, zoom: f32, chinese: bool) {
+    use eframe::App;
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","as":"panel","size":[2,1]},
+        {"op":"make_component","target":{"ref":"panel"}},
+        {"op":"rectangle","size":[1,1],"origin":[3,0,0]}
+    ]));
+    t.click(1., 0.5);
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Structure));
+    t.app.imports.navigation.sidebar_labels = true;
+    let before = t.saved_scene();
+    let mut frame = eframe::Frame::_new_kittest();
+    t.app.chinese = chinese;
+    let mut render = |t: &mut InputTest, events| {
+        t.time += 0.1;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                pixels / t.ctx.zoom_factor(),
+            )),
+            time: Some(t.time),
+            events,
+            ..Default::default()
+        };
+        t.ctx.run(input, |ctx| t.app.update(ctx, &mut frame))
+    };
+    for _ in 0..3 {
+        render(&mut t, vec![]);
+    }
+    let mut out = render(&mut t, vec![]);
+    assert_eq!(t.ctx.zoom_factor(), zoom);
+    let screen = t.ctx.content_rect();
+    let visible = |out: &egui::FullOutput, label: &str| {
+        out.shapes.iter().rev().find_map(|s| {
+            let egui::Shape::Text(text) = &s.shape else {
+                return None;
+            };
+            let rect = Rect::from_min_size(text.pos, text.galley.size());
+            (text.galley.text() == label
+                && !text.galley.elided
+                && s.clip_rect.intersect(screen).contains_rect(rect))
+            .then_some(rect)
+        })
+    };
+    let labels = if chinese {
+        ["名称", "宽度", "深度", "高度"]
+    } else {
+        ["Name", "Width", "Depth", "Height"]
+    };
+    let title = visible(&out, t.app.t("Entity info", "实体信息")).unwrap();
+    let first = visible(&out, labels[0]).unwrap();
+    // Half the heading, its breathing space and half the first property row.
+    let pitch = first.center().y - title.center().y;
+    assert!(
+        (pitch - 45.5).abs() < 1.5,
+        "title to name {pitch} at {zoom}"
+    );
+    let library = Action::MaterialLibrary.label(&t.app);
+    // A short window may need scrolling. Don't compress the fields to fit the library.
+    let needs_scroll = visible(&out, library).is_none();
+    if pixels.y == 640. {
+        assert!(needs_scroll, "the short fixture must exercise scrolling");
+    }
+    if needs_scroll {
+        let over = first.center();
+        render(&mut t, vec![Input::PointerMoved(over)]);
+        render(
+            &mut t,
+            vec![Input::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0., -480.),
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        for _ in 0..10 {
+            out = render(&mut t, vec![]);
+        }
+    }
+    let rows = labels.map(|name| {
+        visible(&out, name).unwrap_or_else(|| panic!("missing or clipped {name} at {zoom}"))
+    });
+    for pair in rows.windows(2) {
+        let pitch = pair[1].center().y - pair[0].center().y;
+        assert!(
+            (pitch - 41.).abs() < 1.5,
+            "dimension pitch {pitch} at {zoom}"
+        );
+    }
+    let edge = chrome::context_colors(&t.ctx).field_edge;
+    let dimensions = [2., 1., 0.].map(|length| t.app.units.length(length));
+    for (i, (name, row)) in labels.into_iter().zip(rows).enumerate() {
+        let value = out
+            .shapes
+            .iter()
+            .find_map(|s| {
+                let egui::Shape::Text(text) = &s.shape else {
+                    return None;
+                };
+                let bounds = Rect::from_min_size(text.pos, text.galley.size());
+                ((i == 0 || text.galley.text() == dimensions[i - 1])
+                    && bounds.left() > row.right()
+                    && (bounds.center().y - row.center().y).abs() < 1.5
+                    && !text.galley.elided
+                    && s.clip_rect.intersect(screen).contains_rect(bounds))
+                .then_some(s.clip_rect)
+            })
+            .unwrap_or_else(|| panic!("missing value for {name} at {zoom}"));
+        // row_label clips a read-only value to exactly its cell, in logical points.
+        assert!(
+            (value.height() - 41.).abs() < 0.5,
+            "{name} cell {value:?} at {zoom}"
+        );
+        assert!(
+            out.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::LineSegment { points: [a, b], stroke }
+                if stroke.color == edge && stroke.width == 1.
+                    && (a.y - row.center().y - 20.).abs() < 1.5 && a.y == b.y
+                    && (a.x - value.left()).abs() < 1. && (b.x - value.right()).abs() < 1.
+                    && s.clip_rect.contains(*a) && s.clip_rect.contains(*b)
+            )),
+            "missing value underline for {name} at {zoom}"
+        );
+    }
+    let target = visible(&out, library)
+        .expect("cannot reach material library")
+        .center();
+    render(
+        &mut t,
+        InputTest::modified_block_events(target, target, Modifiers::NONE),
+    );
+    assert!(
+        t.app.materials_modal(),
+        "material library click at {target:?}"
+    );
+    assert_eq!(t.saved_scene(), before);
+}

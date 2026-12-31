@@ -582,8 +582,12 @@ impl Workbench {
         if let Some(mode) = selected {
             self.set_appearance(ui, "style", json!({"face_mode": mode, "xray": false}));
         }
+        let library = self.t("Style Library…", "样式库…");
         if ui
-            .add(egui::Button::new(self.t("Style Library…", "样式库…")).frame_when_inactive(false))
+            .add_sized(
+                [ui.available_width(), 32.0],
+                egui::Button::new(RichText::new(library).size(15.0)).frame_when_inactive(false),
+            )
             .clicked()
         {
             self.open_styles(ui.ctx());
@@ -674,7 +678,7 @@ impl Workbench {
             let mut zone = shadow.utc_offset;
             style_field(ui, self.t("Time zone", "时区"), 132.0, |ui, _| {
                 chrome::combo_box("shadow-zone")
-                    .width(ui.available_width().min(164.0))
+                    .width(ui.available_width())
                     .selected_text(zone.map_or_else(
                         || self.t("Automatic", "自动").into(),
                         |off| format!("UTC{off:+03}:00"),

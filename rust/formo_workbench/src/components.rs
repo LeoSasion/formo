@@ -2173,56 +2173,48 @@ impl Workbench {
         } else {
             ui.available_height() - footer
         };
-        egui::ScrollArea::vertical()
-            .id_salt((
-                "component-cards",
-                between.api_name(),
-                &query,
-                &self.components.category,
-            ))
-            .auto_shrink([false, false])
-            .max_height(body_height)
-            .show(ui, |ui| {
-                ui.set_min_height(body_height);
-                if filtered.is_empty() {
-                    if self.components.loading {
-                        ui.spinner();
-                    } else if let Some(error) = &self.components.error {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                        if ui.button(self.t("Retry", "重试")).clicked() {
-                            self.components.needs_refresh = true;
-                            ui.ctx().request_repaint();
-                        }
-                    } else if self.session.is_some() {
-                        let message = if between == Source::Document
-                            && query.is_empty()
-                            && categories.is_empty()
-                        {
-                            if self.is_native() && self.components.replacement.is_some() {
-                                self.t("No other component to replace with.", "本文件中没有其他可供替换的组件。")
-                            } else {
-                                self.t("No components in this file.", "此文件还没有组件。")
-                            }
-                        } else {
-                            self.t("No components match.", "没有匹配的组件。")
-                        };
-                        ui.label(RichText::new(message).color(chrome::colors(ui).muted));
+        let cards = egui::Id::new(("component-cards", between.api_name(), &query, &self.components.category));
+        super::inspector::library_body(ui, cards, body_height, |ui| {
+            ui.set_min_height(body_height);
+            if filtered.is_empty() {
+                if self.components.loading {
+                    ui.spinner();
+                } else if let Some(error) = &self.components.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                    if ui.button(self.t("Retry", "重试")).clicked() {
+                        self.components.needs_refresh = true;
+                        ui.ctx().request_repaint();
                     }
-                }
-                let gap = 14.0;
-                let width = (ui.available_width() - gap) / 2.0;
-                for row in filtered.chunks(2) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        for entry in row {
-                            self.component_card(ui, between, entry, width);
+                } else if self.session.is_some() {
+                    let message = if between == Source::Document
+                        && query.is_empty()
+                        && categories.is_empty()
+                    {
+                        if self.is_native() && self.components.replacement.is_some() {
+                            self.t("No other component to replace with.", "本文件中没有其他可供替换的组件。")
+                        } else {
+                            self.t("No components in this file.", "此文件还没有组件。")
                         }
-                    });
+                    } else {
+                        self.t("No components match.", "没有匹配的组件。")
+                    };
+                    ui.label(RichText::new(message).color(chrome::colors(ui).muted));
                 }
-                if scroll_actions {
-                    self.component_footer(ui, between, &filtered);
-                }
-            });
+            }
+            let gap = 14.0;
+            let width = (ui.available_width() - gap) / 2.0;
+            for row in filtered.chunks(2) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for entry in row {
+                        self.component_card(ui, between, entry, width);
+                    }
+                });
+            }
+            if scroll_actions {
+                self.component_footer(ui, between, &filtered);
+            }
+        });
         if !scroll_actions {
             self.component_footer(ui, between, &filtered);
         }
@@ -2448,20 +2440,16 @@ impl Workbench {
                 return;
             }
             let placing = self.component_placement_active();
-            let kind = if self.is_native() {
-                self.t("In This File", "本文件")
-            } else if source == Source::Builtin {
-                self.t("Built-in component", "内置组件")
-            } else {
-                self.t("Document component", "本文件组件")
-            };
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(
-                    RichText::new(kind)
-                        .size(14.0)
-                        .color(chrome::colors(ui).muted),
-                );
+                // The native library already names the source in the active tab.
+                if !self.is_native() {
+                    let kind = if source == Source::Builtin {
+                        self.t("Built-in component", "内置组件")
+                    } else {
+                        self.t("Document component", "本文件组件")
+                    };
+                    ui.label(RichText::new(kind).size(14.0).color(chrome::colors(ui).muted));
+                }
                 let name = entry.name(self.chinese);
                 ui.add(egui::Label::new(RichText::new(name).font(chrome::medium(16.0))).truncate())
                     .on_hover_text(name);

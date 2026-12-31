@@ -68,6 +68,16 @@ impl SceneBrowser {
         self.chosen_folder = Some(SceneLocation::Folder(name.to_owned()));
     }
 
+    fn searching(&self) -> bool {
+        !self.search.trim().is_empty()
+    }
+
+    fn expanded(&self, folder: &str) -> bool {
+        // A matching folder clears the query passed to its descendants.
+        // Keep the whole matching subtree open without changing saved folds.
+        self.searching() || !self.collapsed.contains(folder)
+    }
+
     fn rows(&self, views: &[SavedView]) -> Vec<SceneRow> {
         let search = self.search.trim().to_lowercase();
         let mut rows = Vec::new();
@@ -91,7 +101,7 @@ impl SceneBrowser {
             let before = rows.len();
             let matches = child.name.to_lowercase().contains(search);
             rows.push(SceneRow::Folder(child.name.clone(), depth));
-            if !search.is_empty() || !self.collapsed.contains(&child.name) {
+            if self.expanded(&child.name) {
                 self.append_rows(
                     views,
                     Some(&child.name),
@@ -229,17 +239,13 @@ impl Workbench {
             return;
         }
         self.panel_heading(ui, self.t("Scenes", "场景"));
-        if !self.document_name.is_empty() {
-            let name = RichText::new(&self.document_name).color(chrome::colors(ui).muted).size(14.0);
-            ui.add(egui::Label::new(name).truncate()).on_hover_text(&self.document_name);
-        }
         if self.is_native() && !self.edit_path.is_empty() {
             ui.label(self.t(
                 "Leave group editing to manage scenes.",
                 "退出组编辑后可管理场景。",
             ));
+            ui.add_space(12.);
         }
-        ui.add_space(12.);
         let hint = self.t("Search scenes…", "搜索场景…");
         inspector::search_input(
             ui,
@@ -310,7 +316,7 @@ impl Workbench {
         self.scene_browser_root(ui);
         let rows = self.scene_browser.rows(&self.views);
         if rows.is_empty() {
-            let label = if self.scene_browser.search.trim().is_empty() {
+            let label = if !self.scene_browser.searching() {
                 self.t("No saved scenes.", "没有已保存的场景。")
             } else {
                 self.t("No matching scenes.", "没有匹配的场景。")
@@ -398,6 +404,10 @@ impl Workbench {
         let (rect, row) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 33.0), Sense::click());
         let label = crate::api::document_stem(&self.document_name);
+        chrome::reveal_on_focus(ui, &row);
+        if !self.document_name.is_empty() {
+            row.clone().on_hover_text(&self.document_name);
+        }
         if row.clicked() {
             self.scene_browser.chosen_folder = Some(SceneLocation::Root);
         }
@@ -409,6 +419,8 @@ impl Workbench {
         );
         let count = if self.chinese {
             format!("{} 个场景", self.views.len())
+        } else if self.views.len() == 1 {
+            "1 scene".to_owned()
         } else {
             format!("{} scenes", self.views.len())
         };
@@ -457,9 +469,6 @@ impl Workbench {
             );
             let (row, rect) = inspector::collection_row(ui, folder, selected, 28.0, !self.busy);
             let offset = depth.min(6) as f32 * 12.0;
-            if row.clicked() {
-                self.scene_browser.choose_folder(folder);
-            }
             if !self.busy && !self.scene_read_only() {
                 row.dnd_set_drag_payload(SceneDrag::Folder(folder.to_owned()));
             }
@@ -467,19 +476,30 @@ impl Workbench {
                 rect.left_center() + Vec2::new(offset + 11.0, 0.0),
                 Vec2::new(20.0, rect.height()),
             );
-            let disclosure =
-                ui.interact(disclosure_rect, ui.id().with("disclosure"), Sense::click());
-            let expanded = !self.scene_browser.collapsed.contains(folder);
+            let filtering = self.scene_browser.searching();
+            // The folder row includes the chevron. A read-only arrow must not
+            // redirect the next scene to a different folder.
+            if row.clicked()
+                && !row.interact_pointer_pos().is_some_and(|p| disclosure_rect.contains(p))
+            {
+                self.scene_browser.choose_folder(folder);
+            }
+            let disclosure = ui.interact(
+                disclosure_rect,
+                ui.id().with("disclosure"),
+                if filtering { Sense::hover() } else { Sense::click() },
+            );
+            let expanded = self.scene_browser.expanded(folder);
             disclosure.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::WidgetType::CollapsingHeader,
-                    true,
+                    !filtering,
                     expanded,
                     folder,
                 )
             });
             inspector::chevron(ui.painter(), disclosure_rect.center(), expanded);
-            if disclosure.clicked() && !self.scene_browser.collapsed.remove(folder) {
+            if !filtering && disclosure.clicked() && !self.scene_browser.collapsed.remove(folder) {
                 self.scene_browser.collapsed.insert(folder.to_owned());
             }
             if let Some(image) = self.icons.image("tree-folder", 16.0) {
@@ -546,6 +566,7 @@ impl Workbench {
             let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), height));
             let row = ui.interact(rect, ui.id().with("scene-row"), if self.busy { Sense::click() } else { Sense::click_and_drag() });
             row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &view.name));
+            chrome::reveal_on_focus(ui, &row);
             if !self.busy && !self.scene_read_only() {
                 row.dnd_set_drag_payload(SceneDrag::View(view.id.clone()));
                 self.scene_view_drop(ui, &row, rect, view);
@@ -839,5 +860,90 @@ mod tests {
         );
         browser.search = "unmatched".into();
         assert!(rows(&browser, &views).is_empty());
+
+        // A matching ancestor also opens a previously folded subfolder.
+        browser.collapsed.insert("Plans".into());
+        browser.search = "Deliverables".into();
+        assert!(rows(&browser, &views).contains(&("Ground Floor".into(), 2)));
+        browser.search = "  ".into();
+        assert_eq!(
+            rows(&browser, &views),
+            [("Deliverables".into(), 0), ("Overview".into(), 0)]
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scene_search_disclosure_keeps_folds_and_destination_until_a_real_row_click() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.panel = Panel::Scenes;
+        app.document_name = "Courtyard.fm".into();
+        app.scene_browser.update(
+            vec![
+                SceneFolder {
+                    name: "Deliverables".into(),
+                    parent: None,
+                },
+                SceneFolder {
+                    name: "Plans".into(),
+                    parent: Some("Deliverables".into()),
+                },
+            ],
+            true,
+        );
+        app.scene_browser.choose_folder("Plans");
+        app.scene_browser.collapsed.insert("Deliverables".into());
+        app.scene_browser.search = "plan".into();
+        let frame = |app: &mut Workbench, events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(265., 620.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new())
+                        .show(ctx, |ui| {
+                            app.scene_browser_panel(ui);
+                        });
+                },
+            )
+        };
+        let click = |app: &mut Workbench, pos| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            frame(app, vec![button(false)]);
+        };
+        let drawn = frame(&mut app, vec![]);
+        let label = |name: &str| {
+            drawn.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(text) if text.galley.text() == name => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+        };
+        let folder = label("Deliverables").unwrap();
+        let arrow = egui::pos2(11., folder.y);
+        click(&mut app, arrow);
+        assert!(app.scene_browser.collapsed.contains("Deliverables"));
+        assert_eq!(app.scene_destination().as_deref(), Some("Plans"));
+        click(&mut app, folder);
+        assert_eq!(app.scene_destination().as_deref(), Some("Deliverables"));
+        assert!(label("Courtyard.fm").is_none());
+        click(&mut app, label("Courtyard").unwrap());
+        assert_eq!(app.scene_destination(), None);
+        app.scene_browser.search.clear();
+        frame(&mut app, vec![]);
+        click(&mut app, arrow);
+        assert!(!app.scene_browser.collapsed.contains("Deliverables"));
     }
 }

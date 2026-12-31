@@ -198,15 +198,17 @@ impl Workbench {
             .map_or(options[0].1, |(_, title)| *title);
         style_field(ui, self.t("Face mode", "面模式"), 132.0, |ui, label| {
             chrome::combo_box("style-face-mode")
-                .width(ui.available_width().min(164.0))
+                .width(ui.available_width())
                 .selected_text(title)
+                .truncate()
                 .show_ui(ui, |ui| {
                     for (value, title) in options {
                         chrome::combo_option(ui, &mut mode, value, title);
                     }
                 })
                 .response
-                .labelled_by(label);
+                .labelled_by(label)
+                .on_hover_text(title);
         });
         if mode != current.face_mode {
             self.set_appearance(ui, "style", json!({"face_mode": mode}));
@@ -501,7 +503,7 @@ fn style_choice<T: Copy + PartialEq, const N: usize>(
         .map_or("", |(_, label)| *label);
     style_field(ui, title, 132.0, |ui, label| {
         chrome::combo_box(key)
-            .width(ui.available_width().min(164.0))
+            .width(ui.available_width())
             .truncate()
             .selected_text(selected)
             .show_ui(ui, |ui| {
