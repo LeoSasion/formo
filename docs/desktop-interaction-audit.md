@@ -28,6 +28,76 @@
 
 [门窗](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021831/log.txt) · [阵列](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021717/log.txt) · [家具与续作](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021754/log.txt) · [屋顶](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021739/log.txt) · [柜门](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/log.txt) · [带孔板](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/log.txt)
 
+<a id="ui-release-review"></a>
+## 2027-01-01 · 视口与界面提交前复核
+
+复核基线为 `2b5c97a0` 加前几轮界面改动。本轮检查工作台输入、排版和桌面回放。建模仍使用原文档、事务和权限检查。
+
+|场景|修复与检查|
+|---|---|
+|框选与临时放置|按下左键后按 Esc，分别在同帧和跨帧松手。选框取消保留原选区。粘贴和剖面放置取消后不追加修订。|
+|导航和点选|左键和中键组合平移，先松中键不会提交移动。右键目标、中键双击、标注加选和剖面连击按松手时的位置或修饰键处理。失焦后重新计算连击次数。|
+|模型结构和快速点按|重开 FM 后，双击组名并立即移回视口。首次桌面复测在第 52 步未进入编辑。修正同帧点按的命中位置后，回放通过第 54 步。另验证松手后经过隐藏、锁定按钮不会触发它们。鼠标移到新位置或窗口失焦时，先前的悬停位置作废。|
+|快捷键|快速单击可开始录入。搜索无结果时保留“全部恢复”确认和文件提示。导入快捷键时清除旧的冲突提示。清除精确绑定后显示原命令，随后可手动滚动。|
+|图层和线型|整件或局部选区均可悬停查看完整图层名，锁定项仍不可修改。长线型名给色块和“自动”留出位置。缩放窗口保留线色草稿，取消后不会重新出现。|
+
+- 新增 79 项测试，其中复核期间补充的 18 项在修复前均复现了问题。最终工作台无窗口测试通过 1,940 项，60 项按配置跳过。另以独立版配置关闭 `qa-benchmark`，选跑的 18 项界面测试全部通过。Windows 独立版入口与 WebAssembly 编译检查通过。与复核前的工作区相比，Clippy 的 207 条既有警告没有增加。
+- 图层表达在长线型名下会把线色按钮挤出右栏。中英文样例修复前均无法打开色块，修复后都能改色、恢复自动、撤销和保存重开。比对 6 种布局的 246 对界面，其中 239 对文件完全相同，6 对差异限于弹出菜单，1 对限于搜索框插入光标。最终全量回放的 41 张界面状态截图中，40 张与基线完全相同，1 张仅在展开的菜单区域不同。
+- 在 Windows 上通过 DX12 和 NVIDIA RTX PRO 6000 Blackwell Workstation Edition 串行回放。分批通过 42 次增量场景验证，包含修复后的大纲重测。最终构建通过 346 项全量回归和末尾建模流程。全量回放共 27,228 次前台采样，测试窗口命中 0 次，未知 0 次。以上为后台窗口模拟输入，未做人工键鼠或干净系统测试。
+- 按文件名配对重读全量回放前后的 453 对 FM。绘图结果、图层和材质数量、尺寸布局及绑定目标均与基线一致。匹配自动生成的标识后，39 对只剩尺寸端点的校验标记不同，均通过内核加载校验。另 1 对使用了特意加长的线型名。
+
+[中英文实图对照](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/comparison/index.html) · [工作台测试](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/logs/ready-workbench.log) · [独立版配置测试](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/logs/ready-no-qa-flags.log) · [分批验证](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/notes/ready-workbench.json) · [回放汇总](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/notes/desktop-reviewed.json) · [图像核对](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/notes/compared-ui.json) · [全量截图核对](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/notes/full-frame-compare.json) · [大纲重测](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/qa-incremental-20270101-021818-a86ed19c/result.json) · [完整回放](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/qa-full-20270101-021839-099e3743/result.json) · [FM 重读](D:/formo-validation-9e7c13bc/review-ui-20270101-2b5c97a0/notes/full-fm-compare.json)
+
+<a id="menu-spacing"></a>
+## 2026-12-31 至 2027-01-01 · 菜单留白与中英文面板
+
+左图取自 `2b5c97a0` 加本轮开始前的本地修改，包含已确认的右栏间距。对照构建只增加回放步骤和两个测试定位点。右图取自同一工作区本轮修改后的桌面回放。保留首页比例、图标、按钮格和页签的半透明填充与上横线。
+
+- 重点核对开启工具栏文字后的英文长命令。主菜单按功能留白，工具箱和右键菜单为快捷键单独留列。相同文件名可悬停查看路径。视口布局的两列对齐，右栏菜单的最后一项在 720p 可完整显示。
+- 剖面和标注工具分两行，颜色、图层和偏移共用数值列。选中剖面后可点色块或「线距…」，后续尺寸设置可滚动查看。F3 同时识别「剖面与标注」「截面与标注」和 `Section & Annotations`。快捷键冲突和全部恢复依次确认，取消恢复可返回原冲突。独立版「关于」去掉单独的版本页签。
+- 对照覆盖 42 个界面，按 1280 × 720 和 1920 × 1080、中英文、浅色与深色、带文字与纯图标交叉得到 672 组。首页等整窗和右栏正文以外指定区域的 240 组像素核对一致。静态图逐像素核对了截图区域。另在默认 1500 × 880 下抽查了模型结构筛选、图片尺寸与不透明度等 7 张回放截图。对照页的切换逻辑和图片路径已离线检查，浏览器不允许自动打开本地文件，未做浏览器实测。
+- 工作台测试 1,922 项通过，60 项按配置跳过。WebAssembly 编译通过，Clippy 报告 207 条既有警告，本轮未新增。最终候选版在 Windows 的 DX12 和 NVIDIA RTX PRO 6000 Blackwell 上先做 33 次单客户端后台增量回放，再完整跑过 346 个套件。共 33,958 次前台采样，测试窗口命中 0 次，未知 0 次。
+- 原生内核重读 154 对 FM，覆盖剖面、图层、材质、选择和组件等。绘图结果、图层与材质数量、尺寸布局和绑定目标一致。匹配新生成的标识后，19 对工程的尺寸端点校验标记仍有差异，已逐一核实绑定目标相同。试用版未签名，随附命令行工具成功重读两个示例。本轮未做前台真人键鼠和干净系统验收，未发布。
+
+[交互对照](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/comparison/index.html) · [菜单](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/comparison/overview/menus.png) · [右栏](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/comparison/overview/sections.png)
+
+[像素核对](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/notes/compared-pixels.json) · [额外抽查](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/notes/extra-panels.json) · [工作台测试](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/logs/verified-workbench.log) · [后台回放](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/notes/validation.json) · [全量结果](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/qa-full-20270101-000648-b30e687a/result.json) · [FM 重读](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/notes/readback.json) · [试用版检查](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/notes/preview-verification.json) · [本地试用说明](D:/formo-validation-9e7c13bc/menu-spacing-20261231-2b5c97a0/try/START.txt)
+
+<a id="sidebar-spacing"></a>
+## 2026-12-31 · 右侧栏留白与滚动
+
+以 0.1.1 Alpha 的单件属性为视觉参照，保留开发版的混选摘要、XYZ 输入和同排材质库入口。名称、尺寸和材质恢复 41 个界面单位的行高，只有数值列带细分隔线。720p 中英文单件属性区域与原版像素一致。1080p 每行约 46 像素，分区之间保留较大的空白。小窗口通过滚动查看后续内容。
+
+- 在模型顶层，图层搜索和筛选并排，整批操作放在下一行。LIN、PAT 的按钮保持列对齐。组件和样式库把滚动条移到右边距，避免遮住卡片和下拉箭头。选中填充和标记保持原样。
+- 无窗口输入覆盖 1024 × 640 中英文滚动后打开材质库、混选图层、移动与复制、属性行高及距控件右缘 3 个单位的点击。工作台 测试 1,910 项通过，60 项按配置跳过。共享界面的 WebAssembly 编译通过。
+- Windows 后台增量回放使用 DX12 和 NVIDIA RTX PRO 6000 Blackwell。增量回放覆盖 64 个套件、96 种套件与窗口组合，11,896 次前台采样均未命中测试窗口。原回放在砖纹、四图层批量线型和项目砖块尺寸处尝试点击首屏下方的控件。改为先移入右栏、滚动并等待排版更新，保留保存、重开、撤销和绑定检查。中断的三轮均已在相同窗口配置下重跑通过。
+- 8 个界面、58 组同尺寸对照中，右栏正文以外的像素抽检区域与上轮一致。原生内核重读 100 对 FM，绘图结果、材质数量、图层数量、尺寸布局及绑定目标一致。本轮未做前台真人键鼠、干净系统或公开发行验收。
+
+[三版截图](D:/formo-validation-9e7c13bc/sidebar-space-20261231-2b5c97a0/comparison/index.html) · [像素核对](D:/formo-validation-9e7c13bc/sidebar-space-20261231-2b5c97a0/notes/compared-pixels.json) · [无窗口测试](D:/formo-validation-9e7c13bc/sidebar-space-20261231-2b5c97a0/logs/final-workbench.log) · [后台回放与焦点采样](D:/formo-validation-9e7c13bc/sidebar-space-20261231-2b5c97a0/notes/validation.json) · [FM 重开对照](D:/formo-validation-9e7c13bc/sidebar-space-20261231-2b5c97a0/notes/readback.json) · [本地构建记录](D:/formo-validation-9e7c13bc/sidebar-space-20261231-2b5c97a0/try/preview.json)
+
+<a id="ui-2b5c97a0"></a>
+## 2026-12-31 · 实体信息、工具提示与鼠标松开位置
+
+基线为 `2b5c97a0`，与 0.1.1 Alpha 的源码树一致。本节记录本地开发版。工作台外框、默认工具图标尺寸和选中标记保持原样。只读属性与输入框分开排版，右栏给不同长度的中英文留出空间。
+
+|场景与操作|修复及复测范围|入口和无窗口证据|
+|---|---|---|
+|选中两个面和一个实例，再看单件尺寸。按 M 选基点，用 Ctrl 切换复制。|移除重复计数，摘要与图层分行。空材质提示和入口保持同排。XYZ 三列等宽，检查忙碌时的行高、空轴和提交。| `inspector.rs`、`selection_feedback`、`move_fields_layout`、`layer_layout` |
+|显示或隐藏工具文字，打开图层、组件、场景、显示面板。|英文长工具名可换行，禁用图标变淡。窄窗口的线色和重置按钮保持同排。校正深色剖面标签与图例文字，保留纸面样本颜色。场景检索临时展开目录，再次点击当前材质保留草稿。| `chrome.rs`、`drafting.rs`、`panel_layout`、`scene_browser.rs`、`materials.rs` |
+|F3 输入 M，改绑或解绑后再看提示。录入快捷键时点回搜索框打字。|精确绑定优先，不用名称相似的命令替代不可用命令。状态栏跟随绑定。搜索不改键，恢复默认前列出所有冲突命令。| `actions.rs`、`shortcuts.rs`、`status_layout` |
+|框选时按 Esc，回点同一条边。双击组后立即移开。中键、视图方块、缩放结束后继续移动鼠标。|框选取消保留旧选区和编辑范围。失焦或取消打断连击。落点和修饰键按松开时确定，后续移动不改变结果。| `app.rs`、`viewport.rs`、`selection_cancel`、`selection_release_*`、`navigation_release` |
+|输入尺寸后按 Esc，重新输入并继续建模。|先撤回数值草稿。矩形首角、圆心、偏移边、推拉面、旋转臂或缩放手柄保留。覆盖房间建模、撤销、重做和重开。| `tool_values.rs`、`drawing_escape` |
+
+[工作台测试](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/logs/ui-wb-final.log) 1,910 项通过、0 失败，默认跳过 60 项。其中 14 项另做 [DX12 离屏像素验证](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/logs/ui-gpu-focused.log)，全部通过。其余 46 项未计入。Windows 默认入口和 Web 通过 `cargo check`。独立桌面版完成 release 构建。默认功能集下[另测 17 项](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/logs/ui-default-focused.log)，包括快捷键、工具图标、材质和场景目录。[静态检查](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/notes/clippy-delta.json)与 0.1.1 Alpha 的 208 条警告逐文件、逐消息比对，没有新增。
+
+[新旧截图](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/comparison/index.html)覆盖 18 个界面，共 143 对。1280 × 720 用浅色，1920 × 1080 用深色，两种尺寸都检查中文、英文、带字和纯图标。另含 1500 × 880 原始混选样例与部分 1680 × 960 场景。[首页比对](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/notes/verified-shell.json)中，9 对标题栏、顶部工具区和建模视口的像素一致。默认左栏仅带字模式下的 P 工具名称有变化。
+
+[验证记录](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/notes/validation.json)包含两批增量回放，分别通过 37 项和 17 项。最后一批包括[重拍混选与首页](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/qa-incremental-20261231-201241-8cf5fedb/result.json)，避免前一个用例的图层页留在画面上。最终版[全量回放](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/qa-full-20261231-194814-b88cc79c/result.json)通过 346/346 组和 76 步连续建模。在 NVIDIA RTX PRO 6000 Blackwell 上使用原生 DX12 单客户端后台注入事件，33,777 次有效采样未见测试窗口获得前台，0 次无法判定。开发机回放与真人鼠标、干净 Windows 验收分开，后两项待验。
+
+[图集对应的 31 对 FM](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/notes/fm-ui-pairs-final.json) 在一一对应生成的标识后字段一致。用试用版链接的同一份 `formo_core` 重开[上次全量与本次全量的 453 对工程](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/notes/readback-delta-current.json)，检查几何、变换、材质、图层和尺寸绑定。414 对在标识对应后全部字段一致，另 39 对仅尺寸锚点的 `proof` 字段不同。所有文件均通过原生读取，84 个已绑定端点的目标一致。
+
+[试用说明和混选示例](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/try/START.txt)对应本地未签名的 Windows x64 版本，程序仍显示 0.1.1 Alpha。桌面回放使用同一份源代码编译的测试程序。[字库核对](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/notes/font-coverage.json)覆盖改动行里的 139 个不同汉字，Web 字形及度量[全部通过](D:/formo-validation-9e7c13bc/interaction-20261231-2b5c97a0/logs/ui-fonts.log)。
+
 <a id="interaction-71574b9f"></a>
 ## 2026-12-30 · 图层更新、锁轴拾取与单步命令
 
