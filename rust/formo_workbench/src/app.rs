@@ -4308,7 +4308,15 @@ impl Workbench {
                                 tool.icon(),
                                 rail.labels.then(|| (label, FontId::proportional(18.0))),
                             );
-                            let hint = self.shortcuts.label(Action::Tool(tool), ui.ctx());
+                            let keys = self.shortcuts.label(Action::Tool(tool), ui.ctx());
+                            // Several tools share artwork and some have no shortcut.
+                            let hint = if keys.is_empty() {
+                                label.to_owned()
+                            } else if rail.labels {
+                                keys
+                            } else {
+                                format!("{label}  ·  {keys}")
+                            };
                             if chrome::sidebar_hint(response, hint, !rail.labels).clicked() {
                                 self.run(ctx, Action::Tool(tool));
                             }

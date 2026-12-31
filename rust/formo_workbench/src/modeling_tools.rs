@@ -71,17 +71,17 @@ impl Tool {
             Self::Select => ("Select", "选择", "select", Some((Space, "Space"))),
             Self::Line => ("Line", "直线", "line", Some((L, "L"))),
             Self::Rectangle => ("Rectangle", "矩形", "rectangle", Some((R, "R"))),
-            Self::GuideCircle => ("Guide Circle", "辅助圆", "circle", None),
+            Self::GuideCircle => ("Guide Circle", "辅助圆", "guide_circle", None),
             Self::Circle => ("Circle", "圆", "circle", Some((C, "C"))),
             Self::Polygon => ("Polygon", "多边形", "polygon", None),
             Self::Arc => ("3-Point Arc", "三点圆弧", "arc3", Some((J, "J"))),
-            Self::RotatedRectangle => ("Rotated Rectangle", "旋转矩形", "rectangle", None),
-            Self::TwoPointArc => ("2-Point Arc", "两点圆弧", "arc3", None),
-            Self::CenterArc => ("Center Arc", "圆心弧", "arc3", None),
-            Self::Pie => ("Pie", "扇形", "arc3", None),
-            Self::Protractor => ("Protractor", "量角器", "rotate", None),
-            Self::Freehand => ("Freehand", "自由线", "line", None),
-            Self::ChangeAxes => ("Change Axes", "调整绘图轴", "guide_point", None),
+            Self::RotatedRectangle => ("Rotated Rectangle", "旋转矩形", "rotated_rect", None),
+            Self::TwoPointArc => ("2-Point Arc", "两点圆弧", "arc", None),
+            Self::CenterArc => ("Center Arc", "圆心弧", "center_arc", None),
+            Self::Pie => ("Pie", "扇形", "pie", None),
+            Self::Protractor => ("Protractor", "量角器", "protractor", None),
+            Self::Freehand => ("Freehand", "自由线", "freehand", None),
+            Self::ChangeAxes => ("Change Axes", "调整绘图轴", "axes", None),
             Self::Extrude => ("Push/Pull", "推拉", "pushpull", Some((P, "P"))),
             Self::Move => ("Move", "移动", "move", Some((M, "M"))),
             Self::Rotate => ("Rotate", "旋转", "rotate", Some((Q, "Q"))),
@@ -4882,4 +4882,34 @@ fn opening_border_uses_final_plane_and_corner_mode() {
     assert!(interior.divides(start, [1.,2.,0.], true));
     assert!(!interior.divides(other, [0.,2.,3.], false));
     assert!(!interior.divides(PlaneAnchor { normal: [5e-7,0.,1.], ..start }, [1.,2.,0.], false));
+}
+
+#[test]
+fn customizable_tools_have_distinct_visible_rail_icons() {
+    let ctx = Context::default();
+    let icons = chrome::Icons::new(&ctx);
+    let textures = ctx.tex_manager().write().take_delta();
+    let mut masks = Vec::new();
+    for action in super::actions::actions() {
+        let super::Action::Tool(tool) = action else {
+            continue;
+        };
+        let image = icons
+            .rail_image(tool.icon())
+            .unwrap_or_else(|| panic!("missing {tool:?}"));
+        let texture = image.load_for_size(&ctx, Vec2::splat(48.0)).unwrap();
+        let (_, upload) = textures
+            .set
+            .iter()
+            .find(|(id, _)| Some(*id) == texture.texture_id())
+            .unwrap();
+        let egui::ImageData::Color(mask) = &upload.image;
+        assert!(
+            mask.pixels.iter().any(|pixel| pixel.a() > 0),
+            "blank {tool:?}"
+        );
+        assert!(!masks.contains(&mask), "duplicate artwork for {tool:?}");
+        masks.push(mask);
+    }
+    assert!(masks.len() > Tool::RAIL.len());
 }

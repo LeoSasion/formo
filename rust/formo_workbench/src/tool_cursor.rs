@@ -147,7 +147,7 @@ impl Cursor {
             }),
             Tool::RotatedRectangle => Self::pencil("rotated_rect"),
             Tool::Circle => Self::pencil("circle").plus(alternate),
-            Tool::GuideCircle => Self::pencil("circle").plus(true),
+            Tool::GuideCircle => Self::pencil("guide_circle").plus(true),
             Tool::Polygon => Self::pencil("polygon"),
             Tool::Arc => Self::pencil("arc3"),
             Tool::TwoPointArc => Self::pencil("arc"),
@@ -184,15 +184,13 @@ impl Cursor {
         });
         let glyph = |key: &str, x: f32, y: f32, size: f32| {
             let key = catalog["aliases"][key].as_str().unwrap_or(key);
-            let art = if key == "axes" {
-                r#"<path d="M10 2v13l11 5M10 15l-7 5"/>"#
-            } else {
-                let parts = catalog["glyphs"][key].as_array().expect("cursor glyph");
-                let i = if size < 18. { parts.len() - 1 } else { 0 };
-                parts[i].as_str().expect("cursor artwork")
-            }
-            .replace("var(--paper)", "#fff")
-            .replace("currentColor", INK);
+            let parts = catalog["glyphs"][key].as_array().expect("cursor glyph");
+            let i = if size < 18. { parts.len() - 1 } else { 0 };
+            let art = parts[i]
+                .as_str()
+                .expect("cursor artwork")
+                .replace("var(--paper)", "#fff")
+                .replace("currentColor", INK);
             let scale = size / 24.;
             format!(r#"<g transform="translate({x} {y}) scale({scale})">{art}</g>"#)
         };
@@ -540,6 +538,7 @@ mod tests {
             Rectangle,
             RotatedRectangle,
             Circle,
+            GuideCircle,
             Polygon,
             Arc,
             TwoPointArc,

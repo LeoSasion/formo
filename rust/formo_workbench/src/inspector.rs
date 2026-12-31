@@ -812,13 +812,21 @@ impl Workbench {
             !Panel::ALL.contains(&self.panel),
             None,
         );
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-panel-options"), menu.center()));
         chrome::menu(&response)
             .anchor(egui::pos2(strip.right() - 5.0, strip.bottom()))
             .align(egui::RectAlign::BOTTOM_END)
             .show(|ui| {
-                let height = ui.ctx().content_rect().bottom() - strip.bottom() - 24.0;
+                // Allow the translated command and its binding to share one row.
+                ui.set_width(if self.chinese { 244. } else { 304. });
+                // The popup itself must allow the same height as the list.
+                let height = chrome::menu_list_height(
+                    ui.ctx().content_rect().bottom() - strip.bottom() - 32.,
+                );
+                ui.set_max_height(height);
                 egui::ScrollArea::vertical()
-                    .max_height(chrome::menu_list_height(height))
+                    .max_height(height)
                     .show(ui, |ui| self.inspector_options(ui));
             });
     }
