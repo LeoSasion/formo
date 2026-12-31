@@ -772,6 +772,9 @@ impl Workbench {
             let label = ui.add(
                 egui::Label::new(RichText::new(label).size(16.0).color(colors.muted)).truncate(),
             );
+            let apply_width = 55.;
+            let input_width = (ui.available_width() - apply_width - ui.spacing().item_spacing.x)
+                .max(80.);
             let starting = std::mem::take(&mut self.value_focus);
             if starting && !self.value_invalid {
                 ui.memory_mut(|m| m.request_focus(Self::value_field_id()));
@@ -784,7 +787,7 @@ impl Workbench {
                         RichText::new(placeholder).color(colors.muted)
                     };
                     ui.add_sized(
-                        [130.0, 34.0],
+                        [input_width, 34.0],
                         egui::TextEdit::singleline(&mut self.value_text)
                             .id(Self::value_field_id())
                             .hint_text(hint)
@@ -831,7 +834,7 @@ impl Workbench {
             }
             let apply = ui.add_enabled(
                 !self.busy && !self.value_text.trim().is_empty(),
-                egui::Button::new(apply_text).min_size(Vec2::new(55.0, 34.0)),
+                egui::Button::new(apply_text).min_size(Vec2::new(apply_width, 34.0)),
             );
             let focus = |invalid: bool, text: &str| {
                 response.request_focus();
@@ -865,8 +868,8 @@ impl Workbench {
             }
             if response.lost_focus()
                 && ui.input(|i| i.key_pressed(Key::Escape))
-                && (self.north.active || matches!(self.tool, Tool::Line | Tool::Move | Tool::Zoom)
-                    || self.is_native() && self.tool == Tool::RotatedRectangle
+                && (self.is_native() || self.north.active
+                    || matches!(self.tool, Tool::Line | Tool::Move | Tool::Zoom)
                     || self.value_text.trim_start().starts_with('='))
             {
                 self.value_text.clear();

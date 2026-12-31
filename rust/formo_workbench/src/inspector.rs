@@ -3764,27 +3764,40 @@ impl Workbench {
         }
         ui.add_space(6.0);
         let zero = self.units.length(0.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for (axis, value) in ["X", "Y", "Z"].into_iter().zip(&mut self.units.move_input) {
-                ui.label(axis);
-                ui.add_enabled(
-                    !self.busy,
-                    egui::TextEdit::singleline(value)
-                        .desired_width(67.0)
-                        .hint_text(&zero),
-                );
-            }
+        let colors = chrome::colors(ui);
+        ui.add_enabled_ui(!self.busy, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(12., 6.);
+            ui.columns(3, |columns| {
+                for ((column, axis), value) in columns
+                    .iter_mut()
+                    .zip(["X", "Y", "Z"])
+                    .zip(&mut self.units.move_input)
+                {
+                    let label = column.label(RichText::new(axis).size(13.).color(colors.muted));
+                    let field = egui::TextEdit::singleline(value)
+                        .hint_text(&zero)
+                        .min_size(Vec2::new(0., 34.))
+                        .vertical_align(Align::Center)
+                        .show(column);
+                    let response = field.response.labelled_by(label.id);
+                    if field.galley.size().x > field.text_clip_rect.width() {
+                        response.on_hover_text(value.as_str());
+                    }
+                }
+            });
         });
-        ui.add_space(4.0);
+        ui.add_space(12.);
+        let action = if self.alternate_mode {
+            self.t("Apply copy", "应用复制")
+        } else {
+            self.t("Apply move", "应用移动")
+        };
         if ui
             .add_enabled(
                 !self.busy,
-                egui::Button::new(if self.alternate_mode {
-                    self.t("Apply copy", "应用复制")
-                } else {
-                    self.t("Apply move", "应用移动")
-                }),
+                egui::Button::new(action)
+                    .min_size(Vec2::new(ui.available_width(), 34.))
+                    .stroke(Stroke::new(1.0_f32, colors.splitter)),
             )
             .clicked()
         {

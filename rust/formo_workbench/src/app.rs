@@ -4161,19 +4161,16 @@ impl Workbench {
                         d.insert_temp(egui::Id::new("qa-confirmed-value"), shown);
                     });
                     let tape_control = self.tool == Tool::Tape && !active;
-                    let controls_width = if let Some((label, _)) = &value {
-                        ui.painter()
-                            .layout_no_wrap((*label).to_owned(), FontId::proportional(16.0), chrome::colors(ui).muted)
-                            .size()
-                            .x
-                            + 199.0
-                            + if tape_control { 152. } else { 0. }
-                            + 3.0 * ui.spacing().item_spacing.x
-                    } else if self.tool == Tool::Tape {
-                        152.0
-                    } else {
-                        0.0
-                    };
+                    // Reserve the measurement field and Apply together. A changing
+                    // hint, unit or translated label must not move the click target.
+                    let gap = ui.spacing().item_spacing.x;
+                    let value_width = (ui.available_width() * 0.26).round().clamp(196., 300.);
+                    let controls_width = value.as_ref().map_or(0., |(label, _)| {
+                        let label_width = ui.painter()
+                            .layout_no_wrap((*label).to_owned(), FontId::proportional(16.), chrome::colors(ui).muted)
+                            .size().x;
+                        label_width + gap + value_width
+                    }) + if tape_control { 152. } else { 0. };
                     let hint = if let Some(status) =
                         self.export_status().or_else(|| self.import_status(ctx))
                     {
@@ -4239,18 +4236,18 @@ impl Workbench {
                         .error
                         .as_ref()
                         .map_or((hint.as_str(), chrome::colors(ui).ink), |error| (error.as_str(), chrome::colors(ui).error));
-                    let hint_width =
-                        (ui.available_width() - controls_width - ui.spacing().item_spacing.x)
-                            .max(0.0);
+                    let hint_width = (ui.available_width() - controls_width - gap).max(0.);
                     ui.allocate_ui_with_layout(
                         Vec2::new(hint_width, 34.0),
                         Layout::left_to_right(Align::Center),
                         |ui| {
+                            // allocate_ui_with_layout otherwise shrinks to short hints.
+                            // Label already shows the complete text when truncated.
+                            ui.set_min_width(hint_width);
                             ui.add(
                                 egui::Label::new(RichText::new(text).size(16.0).color(color))
                                     .truncate(),
-                            )
-                            .on_hover_text(text)
+                            );
                         },
                     );
                     if let Some((label, placeholder)) = value {
@@ -4258,8 +4255,7 @@ impl Workbench {
                             self.value_control(ui, label, &placeholder);
                         } else {
                             ui.label(RichText::new(label).size(16.).color(chrome::colors(ui).muted));
-                            ui.add_sized([185., 34.], egui::Label::new(&placeholder).truncate())
-                                .on_hover_text(placeholder);
+                            ui.add_sized([value_width, 34.], egui::Label::new(&placeholder).truncate());
                         }
                     }
                     if tape_control {
@@ -4809,7 +4805,14 @@ impl Workbench {
         {
             return;
         }
+        // egui releases focus before dispatching Escape. A pending measurement
+        // gets the first Escape so the user can retry from the same pick.
         let editing_text = drafting::cancelling_field(ctx)
+            || (self.is_native()
+                && self.tool != Tool::Zoom
+                && !self.value_text.is_empty()
+                && ctx.input(|i| i.key_pressed(Key::Escape))
+                && ctx.memory(|m| m.had_focus_last_frame(Self::value_field_id())))
             || ctx
                 .memory(|memory| memory.focused())
                 .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());

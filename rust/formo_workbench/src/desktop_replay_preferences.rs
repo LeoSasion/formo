@@ -2224,6 +2224,9 @@ impl Replay {
         n: u16,
     ) -> Result<(), String> {
         // Preselect inside the face, then drag from a corner along an edge.
+        if n == 12 {
+            self.screenshot(ctx, "move-base-xyz.png");
+        }
         match n {
             9 | 10 => self.pointer(raw, [0., 0., 0.], (n == 10).then_some(true)),
             11 => self.pointer(raw, [0., 1., 0.], None),
