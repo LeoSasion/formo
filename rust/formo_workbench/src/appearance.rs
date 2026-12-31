@@ -453,7 +453,9 @@ impl Workbench {
         changes: &mut serde_json::Map<String, serde_json::Value>,
     ) {
         let mut aids = self.viewport.modeling_aids();
-        ui.horizontal_wrapped(|ui| {
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 32.;
+            ui.spacing_mut().item_spacing.y = 4.;
             let toggle = ui.checkbox(
                 &mut aids.show_section_fill,
                 self.t("Show section fills", "显示剖切填充"),
@@ -467,17 +469,22 @@ impl Workbench {
             if toggle.changed() {
                 changes.insert("show_section_fill".into(), json!(aids.show_section_fill));
             }
-            ui.add_space(8.0);
-            ui.label(self.t("Default", "默认色"))
-                .on_hover_text(self.t("Default section fill color", "默认剖切填充颜色"));
-            if color_picker(
-                ui,
-                &mut aids.section_fill_color,
-                self.t("Default section fill color", "默认剖切填充颜色"),
-                self.chinese,
-            ) {
-                changes.insert("section_fill_color".into(), json!(aids.section_fill_color));
-            }
+            let label = self.t("Default", "默认色");
+            let hint = self.t("Default section fill color", "默认剖切填充颜色");
+            let mut color = |ui: &mut Ui| {
+                if color_picker(ui, &mut aids.section_fill_color, hint, self.chinese) {
+                    changes.insert("section_fill_color".into(), json!(aids.section_fill_color));
+                }
+            };
+            ui.scope(|ui| {
+                if self.panel == super::Panel::Display {
+                    style_field(ui, label, 112.0, |ui, _| color(ui));
+                } else {
+                    super::annotations::annotation_field(ui, self.chinese, label, color);
+                }
+            })
+            .response
+            .on_hover_text(hint);
         });
     }
 

@@ -59,8 +59,12 @@ mod selection_cancel;
 mod status_layout;
 #[path = "selection_input_tests/panel_layout.rs"]
 mod panel_layout;
+#[path = "selection_input_tests/annotation_spacing.rs"]
+mod annotation_spacing;
 #[path = "selection_input_tests/move_fields_layout.rs"]
 mod move_fields_layout;
+#[path = "selection_input_tests/layer_layout.rs"]
+mod layer_layout;
 #[path = "selection_input_tests/cut_covered_corners.rs"]
 mod cut_covered_corners;
 #[path = "selection_input_tests/rotated_values.rs"]

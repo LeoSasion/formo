@@ -22,17 +22,18 @@ fn paper(ink: Color32) -> Color32 {
 }
 
 fn caption(ui: &Ui, area: Rect, text: &str) {
+    let ink = crate::chrome::colors(ui).ink;
     let mut job = egui::text::LayoutJob::simple(
         text.to_owned(),
         egui::FontId::proportional(11.),
-        INK,
+        ink,
         area.width() - 2.,
     );
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let painter = ui.painter().with_clip_rect(area);
     let galley = painter.layout_job(job);
-    painter.galley(area.center() - galley.size() * 0.5, galley, INK);
+    painter.galley(area.center() - galley.size() * 0.5, galley, ink);
 }
 
 // The chooser's tiles describe the basic pattern only. Never substitute the
@@ -242,6 +243,27 @@ mod tests {
             .unwrap();
         assert_eq!(rect.size(), Vec2::new(130., 24.));
         output.shapes.into_iter().map(|s| s.shape).collect()
+    }
+
+    #[test]
+    fn layer_legend_swatch_labels_follow_the_interface_theme() {
+        let ctx = egui::Context::default();
+        for theme in [
+            crate::chrome::InterfaceTheme::Light,
+            crate::chrome::InterfaceTheme::Dark,
+        ] {
+            theme.apply(&ctx);
+            let frame = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let area = Rect::from_min_size(ui.min_rect().min, Vec2::new(38., 20.));
+                    caption(ui, area, "Auto");
+                });
+            });
+            assert!(frame.shapes.iter().any(|s| matches!(&s.shape,
+                Shape::Text(t) if t.galley.text() == "Auto"
+                    && t.galley.job.sections[0].format.color == crate::chrome::context_colors(&ctx).ink
+            )));
+        }
     }
 
     #[test]

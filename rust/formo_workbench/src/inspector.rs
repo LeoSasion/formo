@@ -1157,9 +1157,9 @@ impl Workbench {
     fn layers_panel(&mut self, ui: &mut Ui) {
         self.layer_folder_heading(ui);
         let native = self.is_native() && self.edit_path.is_empty();
-        let controls = if native { 158.0 } else { 41.0 };
-        let compact = native && ui.available_width() < 350.;
-        if compact {
+        // All four actions on the search row leave only 66 points for an English name
+        // even at the maximum panel width. Keep search and filter together above them.
+        if native {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.;
                 self.layer_search_bar(ui, 0.);
@@ -1168,12 +1168,8 @@ impl Workbench {
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
-            if compact {
-                ui.add_space((ui.available_width() - controls).max(0.));
-            } else {
-                self.layer_search_bar(ui, controls);
-            }
             if native {
+                ui.add_space((ui.available_width() - 158.).max(0.));
                 let all_visible = self.layers.iter().all(|l| l.visible);
                 let all_locked = self.layers.iter().all(|l| l.locked);
                 let enabled = !self.busy && !self.layers.is_empty();
@@ -1227,6 +1223,8 @@ impl Workbench {
                 } else if lock.clicked() {
                     self.switch_layers(ui.ctx(), LayerSwitch::Locked(!all_locked));
                 }
+            } else {
+                self.layer_search_bar(ui, 41.);
             }
             #[cfg(not(target_arch = "wasm32"))]
             if native {
