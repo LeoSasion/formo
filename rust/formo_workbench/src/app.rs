@@ -4520,6 +4520,10 @@ impl Workbench {
         if let Some(image) = self.icons.image(icon, 36.0) {
             image.paint_at(ui, Rect::from_center_size(center, Vec2::splat(36.0)));
         }
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(format!("qa-command-{icon}")), response.rect.center())
+        });
         let mark = response.rect.right_center() - Vec2::X * 8.5;
         ui.painter().add(egui::Shape::convex_polygon(
             vec![mark + Vec2::new(-4.0, -2.0), mark + Vec2::new(4.0, -2.0), mark + Vec2::new(0.0, 3.0)],

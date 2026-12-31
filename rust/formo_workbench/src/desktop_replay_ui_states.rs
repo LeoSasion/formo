@@ -7,7 +7,7 @@ use crate::app::{Action, Dialog, Panel};
 use crate::viewport::CubeFace;
 
 pub(super) const START: u16 = 21613 + super::appearance::STEPS;
-pub(super) const END: u16 = START + 82;
+pub(super) const END: u16 = START + 222;
 const FILE: &str = "ui-states.fm";
 
 // File hover is a per-frame state. Keep it through the two idle frames used
@@ -79,7 +79,7 @@ impl Replay {
         if n == 1 {
             ctx.data_mut(|d| d.insert_temp(id.with("revision"), revision.clone()));
         }
-        if n <= 80 {
+        if n <= 220 {
             check(
                 self.app.document_path.as_ref() == Some(&self.path.with_file_name(FILE))
                     && !self.app.dirty
@@ -103,6 +103,10 @@ impl Replay {
             let pos = find(en, zh)?;
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-ui-target"), pos));
             click(ctx, raw, n - first, "qa-ui-target")
+        };
+        let original = || {
+            ctx.data(|d| d.get_temp::<(Panel, Option<bool>, Vec<super::Tool>)>(id.with("original")))
+                .ok_or("missing original panel")
         };
         let capture = super::capture_series(ctx, &self.path, "ui-states");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
@@ -224,7 +228,7 @@ impl Replay {
                 key(raw, Key::U, ctrl);
             }
             67 => {
-                check(self.app.units_modal(), "document units")?;
+                check(self.app.units_editing_defaults() == Some(false), "document units")?;
                 capture("units");
             }
             69 => {
@@ -249,20 +253,180 @@ impl Replay {
                 press(raw, 77, "Close", "关闭")?;
             }
             80 => {
-                let (panel, open, tools) = ctx
-                    .data(|d| {
-                        d.get_temp::<(Panel, Option<bool>, Vec<super::Tool>)>(id.with("original"))
-                    })
-                    .ok_or("missing original panel")?;
+                use super::Tool;
                 check(
-                    !self.app.camera_open && self.app.rail_tools == tools,
+                    !self.app.camera_open && self.app.rail_tools == original()?.2,
                     "close camera settings and retain tools",
                 )?;
+                let tools = [
+                    Tool::RotatedRectangle,
+                    Tool::ChangeAxes,
+                    Tool::Bevel,
+                    Tool::Select,
+                    Tool::GuidePoint,
+                    Tool::ZoomWindow,
+                ];
+                let bytes = serde_json::to_vec(&tools).map_err(|e| e.to_string())?;
+                self.app.restore_tool_rail(&bytes);
+                check(self.app.rail_tools == tools, "load long toolbar labels")?;
+            }
+            82 => capture("long-tools"),
+            83 => {
+                self.app.rail_tools = original()?.2;
+                self.app.run(ctx, Action::Search);
+            }
+            85 => {
+                check(self.app.tools_open, "open command search")?;
+                capture("search");
+            }
+            86 => key(raw, Key::Escape, Modifiers::NONE),
+            87 => {
+                check(!self.app.tools_open, "cancel command search")?;
+                self.app.run(ctx, Action::ShowPanel(Panel::Layers));
+            }
+            89 => {
+                check(
+                    self.app.panel == Panel::Layers && self.app.inspector_visible(ctx),
+                    "layers",
+                )?;
+                capture("layers");
+            }
+            90 => self.app.run(ctx, Action::ShowPanel(Panel::Scenes)),
+            92 => {
+                check(
+                    self.app.panel == Panel::Scenes && self.app.inspector_visible(ctx),
+                    "scenes",
+                )?;
+                capture("scenes");
+            }
+            93 => key(raw, Key::F3, Modifiers::NONE),
+            94 => {
+                check(self.app.tools_open, "reopen search with F3")?;
+                raw.events.push(Event::Text("m".into()));
+            }
+            96 => {
+                find("Move", "移动")?;
+                capture("search-move");
+            }
+            97 => key(raw, Key::Enter, Modifiers::NONE),
+            98 => {
+                check(
+                    !self.app.tools_open && self.app.tool == super::Tool::Move,
+                    "prefer the M binding over a command name containing M",
+                )?;
+                key(raw, Key::Space, Modifiers::NONE);
+            }
+            // Use the visible workbench targets. Opening and closing each surface
+            // must preserve both the document revision and the tool order.
+            100..=102 => click(ctx, raw, n - 100, "qa-main-menu")?,
+            104..=139 => {
+                // Ordinary tool labels are also present when the submenu is closed.
+                let (menu, item, image) = [
+                    (("File", "文件"), ("Open Project…", "打开工程…"), "file"),
+                    (("Edit", "编辑"), ("Paste in Place", "原位粘贴"), "edit"),
+                    (("Draw", "绘制"), ("Guide Circle", "辅助圆"), "draw"),
+                    (("Tools", "工具"), ("Move Vertex, Edge or Face", "联动移动点、边或面"), "tools"),
+                    (("Window", "窗口"), ("Structure Panel", "结构面板"), "window"),
+                    (("Help", "帮助"), ("About FORMO…", "关于 FORMO…"), "help"),
+                ][usize::from((n - 104) / 6)];
+                match (n - 104) % 6 {
+                    0 => raw.events.push(Event::PointerMoved(find(menu.0, menu.1)?)),
+                    4 => {
+                        find(item.0, item.1)?;
+                        capture(image);
+                    }
+                    _ => {}
+                }
+            }
+            140 | 141 | 148 | 155 | 162 | 169 | 189 | 197 | 202 | 207 | 212 => {
+                key(raw, Key::Escape, Modifiers::NONE)
+            }
+            143..=145 => press(raw, 143, FILE, FILE)?,
+            147 => {
+                find("Open Projects", "打开的项目")?;
+                capture("projects");
+            }
+            150..=152 => click(ctx, raw, n - 150, "qa-command-toolbox")?,
+            154 => {
+                find("Customize Toolbar…", "自定义工具栏…")?;
+                capture("toolbox");
+            }
+            157..=159 => click(ctx, raw, n - 157, "qa-command-four_views")?,
+            161 => {
+                find("Side by side", "左右双视")?;
+                capture("layouts");
+            }
+            163 => self.app.run(ctx, Action::ShowPanel(Panel::Structure)),
+            164..=166 => click(ctx, raw, n - 164, "qa-panel-options")?,
+            168 => {
+                find("Find an Object", "查找对象")?;
+                find("Section & Annotations", "剖面与标注")?;
+                find("Toggle Right Panel", "显示或隐藏右栏")?;
+                capture("panel-options");
+            }
+            171 => key(raw, Key::Comma, ctrl),
+            174..=176 => press(raw, 174, "Group editing", "组编辑")?,
+            178 => {
+                find("Outside the open group", "组外几何")?;
+                capture("group-edit");
+            }
+            179..=181 => click(ctx, raw, n - 179, "qa-save-tab")?,
+            183 => {
+                find("Save interval", "保存间隔")?;
+                capture("save-history");
+            }
+            184..=186 => click(ctx, raw, n - 184, "qa-figure-tab")?,
+            188 => {
+                find("New documents", "新建文档")?;
+                capture("figure-default");
+            }
+            190 => {
+                check(!self.app.import_modal(), "cancel figure preferences")?;
+                key(raw, Key::U, ctrl);
+            }
+            192..=194 => click(ctx, raw, n - 192, "qa-units-defaults")?,
+            196 => {
+                check(self.app.units_editing_defaults() == Some(true), "unit defaults")?;
+                find("New Document Defaults", "新文档默认值")?;
+                capture("unit-defaults");
+            }
+            199 => self.app.run(ctx, Action::About),
+            201 => {
+                find("Copy diagnostics", "复制诊断信息")?;
+                capture("about");
+            }
+            204 => self.app.run(ctx, Action::InsertModel),
+            206 => {
+                find("Insert Model", "插入模型")?;
+                capture("insert-model");
+            }
+            209 => self.app.run(ctx, Action::InsertFigure),
+            211 => {
+                find("Insert scale figure", "插入比例人物")?;
+                capture("insert-figure");
+            }
+            214 => {
+                check(self.app.dialog.is_none(), "cancel insert")?;
+                self.app.run(ctx, Action::ShowPanel(Panel::Parts));
+            }
+            216 => {
+                check(self.app.panel == Panel::Parts, "parts")?;
+                capture("parts");
+            }
+            217 => self.app.run(ctx, Action::ShowPanel(Panel::Annotations)),
+            219 => {
+                check(self.app.panel == Panel::Annotations, "annotations")?;
+                find("Section & Annotations", "剖面与标注")?;
+                capture("annotations");
+            }
+            220 => {
+                let (panel, open, tools) = original()?;
+                check(self.app.rail_tools == tools, "restore original tools")?;
                 self.app.panel = panel;
                 self.app.inspector_open = open;
                 self.app.run(ctx, Action::CloseProject);
             }
-            81 => check(
+            221 => check(
                 self.app.document_path.as_ref() == Some(&self.path),
                 "return to seed project",
             )?,

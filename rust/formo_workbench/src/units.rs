@@ -676,6 +676,11 @@ impl Workbench {
         self.units.dialog.is_some()
     }
 
+    #[cfg(feature = "qa-benchmark")]
+    pub(super) fn units_editing_defaults(&self) -> Option<bool> {
+        self.units.dialog.as_ref().map(|dialog| dialog.new_documents)
+    }
+
     pub(super) fn open_units(&mut self, ctx: &Context) {
         if self.busy || self.units_modal() {
             return;
