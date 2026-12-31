@@ -220,3 +220,155 @@ fn selection_feedback_ctrl_t_retires_the_array_seed_without_consuming_a_history_
     regroup_shortcut(&mut t, Key::Y, false);
     assert_eq!(t.saved_scene(), array);
 }
+
+#[test]
+fn selection_release_ctrl_clicks_expand_only_the_connected_set_and_keep_the_wire() {
+    let mut t = InputTest::new();
+    t.click(2.5, 0.5);
+    for (edges, faces) in [(2, 0), (2, 1), (8, 2)] {
+        // Ctrl went up after the mouse, before the next repaint.
+        let events = t.pointer_events([2., 0.5, 0.], Modifiers::CTRL);
+        t.with_modifiers(events, false, Modifiers::NONE);
+        assert_eq!(
+            t.app.part_selection.as_ref().unwrap().counts(),
+            [0, edges, faces]
+        );
+    }
+    // Pressing Shift after releasing a plain click must not toggle this edge.
+    let events = t.pointer_events([1., 0.5, 0.], Modifiers::NONE);
+    t.with_modifiers(events, false, Modifiers::SHIFT);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().edges, [0]);
+}
+
+#[test]
+fn selection_release_drag_uses_mouse_up_for_window_and_crossing() {
+    let mut t = InputTest::new();
+    t.click(2.5, 0.5);
+    let [a, b] =
+        [[0.95, -0.05, 0.], [1.05, 1.05, 0.]].map(|p| t.app.viewport.replay_position(p).unwrap());
+    // Begin unmodified, press Ctrl during the drag, let go before repaint.
+    let mut events = InputTest::modified_block_events(a, b, Modifiers::NONE);
+    let mut release = events.pop().unwrap();
+    if let Input::PointerButton { modifiers, .. } = &mut release {
+        *modifiers = Modifiers::CTRL;
+    }
+    t.step(events);
+    t.with_modifiers(vec![release], false, Modifiers::NONE);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 2, 0]);
+    let events = InputTest::modified_block_events(b, a, Modifiers::CTRL | Modifiers::SHIFT);
+    t.with_modifiers(events, false, Modifiers::NONE);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().edges, [1]);
+}
+
+#[test]
+fn selection_release_guide_and_seam_move_together_after_ctrl_click() {
+    let mut t = mixed_drawing();
+    let before = t.saved_scene();
+    let mut expected = t.edges();
+    t.click(1., 0.5);
+    let events = t.pointer_events([0.25, 0.25, 0.], Modifiers::CTRL);
+    t.with_modifiers(events, false, Modifiers::NONE);
+    assert_eq!(t.app.selected_guides.len(), 1);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().edges, [0]);
+    t.key(Key::M);
+    t.enter("125mm,0,0");
+    for point in expected.iter_mut().flatten().filter(|p| p[0] == 1.) {
+        point[0] += 0.125;
+    }
+    assert_eq!(t.edges(), expected);
+    assert_eq!(t.saved_guides()[0]["point"][0], 0.375);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn selection_release_keeps_geometry_when_adding_dimensions_and_labels() {
+    let mut t = annotated_square();
+    let before = state(&t);
+    let dim = t.app.viewport.replay_position([1., 0.5, 0.]).unwrap();
+    let label = t.text_block(0);
+    t.click(1., 1.);
+    let face = t.app.selected.clone();
+    assert_eq!(face.len(), 1);
+    for modifiers in [Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT] {
+        for point in [dim, label] {
+            let events = InputTest::modified_block_events(point, point, modifiers);
+            t.with_modifiers(events, false, Modifiers::NONE);
+            assert_eq!(t.app.selected, face);
+            assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+        }
+        assert_eq!(
+            t.app.annotations.selected_dimensions.is_empty(),
+            modifiers.shift
+        );
+        assert_eq!(
+            t.app.annotations.selected_labels.is_empty(),
+            modifiers.shift
+        );
+    }
+    assert_eq!(state(&t), before);
+}
+
+#[test]
+fn selection_release_annotation_double_click_restarts_after_refocus() {
+    for label in [false, true] {
+        let mut t = annotated_square();
+        let before = state(&t);
+        let point = if label {
+            t.text_block(0)
+        } else {
+            t.app.viewport.replay_position([1., 0.5, 0.]).unwrap()
+        };
+        t.block_click(point);
+        t.step(vec![
+            Input::WindowFocused(false),
+            Input::WindowFocused(true),
+        ]);
+        t.block_click(point);
+        assert!(!t.app.annotation_modal());
+        let mut events = InputTest::modified_block_events(point, point, Modifiers::NONE);
+        events.push(Input::PointerMoved(point + egui::vec2(45., 0.)));
+        t.with_modifiers(events, false, Modifiers::SHIFT);
+        assert!(t.app.annotation_modal());
+        assert_eq!(state(&t), before);
+    }
+}
+
+#[test]
+fn selection_release_section_cut_requires_two_nearby_uninterrupted_clicks() {
+    for refocus in [false, true] {
+        let mut t = section_motion_fixture();
+        let before = state(&t);
+        let a = [1., 0.7, 1.];
+        let b = if refocus { a } else { [1., 1.3, 1.] };
+        t.point(a);
+        if refocus {
+            t.step(vec![
+                Input::WindowFocused(false),
+                Input::WindowFocused(true),
+            ]);
+        }
+        let mut events = t.pointer_events(b, Modifiers::NONE);
+        events.push(Input::PointerMoved(
+            t.app.viewport.replay_position(a).unwrap(),
+        ));
+        t.step(events);
+        assert_eq!(t.app.annotations.selected_plane, Some(1));
+        assert_eq!(state(&t), before);
+        t.point(b);
+        assert_eq!(t.saved_scene()["sections"][0]["active"], false);
+    }
+}
+
+#[test]
+fn selection_release_first_click_does_not_borrow_the_next_click_or_its_modifiers() {
+    let mut t = InputTest::new();
+    t.click(2.5, 0.5);
+    let mut events = t.pointer_events([1., 0.5, 0.], Modifiers::CTRL);
+    events.extend(t.pointer_events([0.5, 0.5, 0.], Modifiers::NONE));
+    t.with_modifiers(events, false, Modifiers::NONE);
+    let part = t.app.part_selection.as_ref().unwrap();
+    assert_eq!(part.counts(), [0, 2, 0]);
+    assert!(part.edges.contains(&0) && part.edges.contains(&1));
+}

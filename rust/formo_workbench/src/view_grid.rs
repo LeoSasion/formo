@@ -1266,6 +1266,23 @@ impl Workbench {
         cursor
     }
 
+    // Several temporary tools keep Select active in the toolbar. Escape must
+    // cancel their placement even when the primary button is still down.
+    pub(super) fn placement_tool(&self) -> Option<ViewportTool<'static>> {
+        if let Some(tool) = self.annotation_viewport_tool()
+            .or_else(|| self.north.viewport_tool())
+            .or_else(|| self.reference_image.viewport_tool())
+        {
+            Some(tool)
+        } else if self.paste_pending {
+            Some(self.paste_reference().map_or(ViewportTool::Select, ViewportTool::Paste))
+        } else if self.component_placement_active() || self.solid_text_placement() {
+            Some(ViewportTool::GuidePoint)
+        } else {
+            None
+        }
+    }
+
     fn render_model_pane(
         &mut self,
         ui: &mut Ui,
@@ -1307,16 +1324,8 @@ impl Workbench {
             ViewportTool::FollowMe
         } else if self.tool == Tool::Bevel {
             self.bevel.viewport_tool()
-        } else if let Some(tool) = self.annotation_viewport_tool() {
+        } else if let Some(tool) = self.placement_tool() {
             tool
-        } else if let Some(tool) = self.north.viewport_tool() {
-            tool
-        } else if let Some(tool) = self.reference_image.viewport_tool() {
-            tool
-        } else if self.paste_pending {
-            self.paste_reference().map_or(ViewportTool::Select, ViewportTool::Paste)
-        } else if self.component_placement_active() || self.solid_text_placement() {
-            ViewportTool::GuidePoint
         } else {
             Self::view_tool(
                 self.tool,

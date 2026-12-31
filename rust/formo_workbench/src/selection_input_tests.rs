@@ -49,6 +49,10 @@ mod soften_faces;
 mod show_edge;
 #[path = "selection_input_tests/selection_feedback.rs"]
 mod selection_feedback;
+#[path = "selection_input_tests/navigation_release.rs"]
+mod navigation_release;
+#[path = "selection_input_tests/selection_cancel.rs"]
+mod selection_cancel;
 #[path = "selection_input_tests/cut_covered_corners.rs"]
 mod cut_covered_corners;
 #[path = "selection_input_tests/rotated_values.rs"]

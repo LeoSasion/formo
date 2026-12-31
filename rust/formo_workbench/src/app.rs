@@ -2747,15 +2747,22 @@ impl Workbench {
         }
     }
 
+    fn end_selection_clicks(&mut self) {
+        self.group_click = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.annotations.end_selection_clicks();
+            if let Some(parts) = self.part_selection.as_mut().filter(|p| p.clicks != 0) {
+                std::sync::Arc::make_mut(parts).clicks = 0;
+            }
+        }
+    }
+
     fn set_tool(&mut self, tool: Tool) {
         #[cfg(not(target_arch = "wasm32"))]
         { self.rotating_from_move = false; }
-        // Keep the picked parts as tool input, but a tool activation ends
-        // the prior sequence of single, double and triple selection clicks.
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(parts) = self.part_selection.as_mut().filter(|p| p.clicks != 0) {
-            std::sync::Arc::make_mut(parts).clicks = 0;
-        }
+        // Keep the picked parts as tool input, but end the selection click sequence.
+        self.end_selection_clicks();
         self.confirmed_value = None;
         self.pending_value = None;
         self.last_drawing = None;
@@ -2820,7 +2827,6 @@ impl Workbench {
             self.start_bevel();
         }
         self.delivery.notice = None;
-        self.group_click = None;
         self.gesture = Gesture::default();
         self.error = None;
         self.control_tap = Default::default();
@@ -3409,7 +3415,12 @@ impl Workbench {
         self.command(ctx, command, Update::Context(api::AfterScope::None));
     }
 
-    fn double_click_group(&mut self, ctx: &Context, id: Option<&str>) -> bool {
+    fn double_click_group_at(
+        &mut self,
+        ctx: &Context,
+        id: Option<&str>,
+        point: Option<egui::Pos2>,
+    ) -> bool {
         let previous = self.group_click.take();
         if self.is_native() && !id.is_some_and(|id| self.can_enter_native(id)) {
             return false;
@@ -3421,10 +3432,10 @@ impl Workbench {
         }) else {
             return false;
         };
-        let (Some(point), time) = ctx.input(|input| (input.pointer.interact_pos(), input.time))
-        else {
+        let Some(point) = point else {
             return false;
         };
+        let time = ctx.input(|input| input.time);
         let (delay, distance) = ctx.options(|options| {
             (
                 options.input_options.max_double_click_delay,
@@ -4815,6 +4826,7 @@ impl Workbench {
                 && !self.busy && !egui::Popup::is_any_open(ctx),
         );
         if !uninterrupted {
+            self.end_selection_clicks();
             self.paint_sample_press = false;
             self.control_tap.consume_hold(ctx.input(|i| i.modifiers.ctrl));
             return;
@@ -5080,8 +5092,47 @@ impl Workbench {
             if popup_open && input.key_pressed(Key::Escape) {
                 return None;
             }
+            if self.tool == Tool::Select
+                && (input.pointer.primary_pressed() || self.viewport.has_model_press())
+                && let Some(escape) = input.events.iter().position(|e| matches!(e,
+                    egui::Event::Key { key: Key::Escape, pressed: true, modifiers, .. }
+                        if modifiers.matches_logically(egui::Modifiers::NONE)))
+            {
+                let fresh = input.events[..escape].iter().rev().find_map(|e| match e {
+                    egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. } => Some(*pressed),
+                    _ => None,
+                }) == Some(true);
+                let placing = self.placement_tool().is_some() || self.precise_scale_viewport_tool().is_some()
+                    || self.solid_viewport_tool().is_some() || self.texture_position.open()
+                    || self.follow_me.is_some();
+                #[cfg(not(target_arch = "wasm32"))]
+                let placing = placing || self.walkthrough.open() || self.tracing_path()
+                    || self.terrain_viewport_tool().is_some();
+                if placing && (fresh || self.viewport.has_model_press()) {
+                    // Don't let a canceled placement start an ordinary selection.
+                    // The tool itself is canceled by the normal Escape path below.
+                    if fresh {
+                        input.events.retain(|e| !matches!(e, egui::Event::PointerButton {
+                            button: egui::PointerButton::Primary, pressed: true, ..
+                        }));
+                    }
+                    self.viewport.consume_model_press();
+                } else if fresh {
+                    // The owning viewport will consume Escape after hit-testing.
+                    self.end_selection_clicks();
+                    return None;
+                }
+            }
             if input.consume_key(egui::Modifiers::NONE, Key::Escape) {
                 if self.cancel_divider_drag() {
+                    return None;
+                }
+                if self.tool == Tool::Select
+                    && (input.pointer.primary_down() || input.pointer.primary_released())
+                    && !input.pointer.middle_down()
+                    && self.viewport.cancel_selection_box()
+                {
+                    self.end_selection_clicks();
                     return None;
                 }
                 self.confirmed_value = None;

@@ -23,8 +23,8 @@ mod layer_pens;
 #[path = "inspector/layer_transparency.rs"]
 mod layer_transparency;
 
-// A modifier can change again between a button event and the end of the frame.
-fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modifiers {
+// The pointer and its modifiers can both change again before the frame ends.
+fn tree_primary(input: &egui::InputState, pressed: bool) -> (egui::Modifiers, Option<egui::Pos2>) {
     input
         .events
         .iter()
@@ -33,12 +33,12 @@ fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modi
             egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
                 pressed: down,
+                pos,
                 modifiers,
-                ..
-            } if *down == pressed => Some(*modifiers),
+            } if *down == pressed => Some((*modifiers, Some(*pos))),
             _ => None,
         })
-        .unwrap_or(input.modifiers)
+        .unwrap_or((input.modifiers, None))
 }
 
 #[derive(Default)]
@@ -2092,7 +2092,7 @@ impl Workbench {
                 }
                 // Keep the visual order. Only a navigation gesture needs a
                 // separate list of eligible siblings in this editing scope.
-                let row_modifiers = ui.input(|i| tree_pointer_modifiers(i, false));
+                let (row_modifiers, row_release) = ui.input(|i| tree_primary(i, false));
                 #[cfg(not(target_arch = "wasm32"))]
                 let siblings: Vec<_> = if self.is_native()
                     && (self.outliner_step.is_some()
@@ -2413,7 +2413,7 @@ impl Workbench {
                                 if row.clicked() {
                                     let group = (!modifiers.shift && !modifiers.ctrl)
                                         .then_some(id.as_str());
-                                    if self.busy || !self.double_click_group(ui.ctx(), group) {
+                                    if self.busy || !self.double_click_group_at(ui.ctx(), group, row_release) {
                                         self.select_outliner_row(&id, modifiers, false);
                                     }
                                 } else if !self.selected.contains(&id) {
@@ -2543,7 +2543,7 @@ impl Workbench {
                         .iter()
                         .any(|e| matches!(e, egui::Event::WindowFocused(false))),
                 i.pointer.any_pressed(),
-                tree_pointer_modifiers(i, true) == egui::Modifiers::SHIFT,
+                tree_primary(i, true).0 == egui::Modifiers::SHIFT,
             )
         });
         let inactive = interrupted

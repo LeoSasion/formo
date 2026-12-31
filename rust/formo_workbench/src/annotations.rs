@@ -608,9 +608,7 @@ impl Annotations {
             }
             self.selected_labels.clear();
             self.selected_dimensions.clear();
-            self.plane_click = None;
-            self.last_dimension_click = None;
-            self.last_label_click = None;
+            self.end_selection_clicks();
             self.leader_start = None;
             if matches!(self.draft, Some(Draft::Text { .. })) {
                 self.draft = None;
@@ -634,6 +632,12 @@ impl Annotations {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Annotations {
+    pub(super) fn end_selection_clicks(&mut self) {
+        self.plane_click = None;
+        self.last_dimension_click = None;
+        self.last_label_click = None;
+    }
+
     pub(super) fn selected_rows_editable(&self) -> bool {
         self.visit_selected_layers(|_| {})
     }
@@ -816,15 +820,16 @@ impl Workbench {
             }
             return true;
         }
+        let mods = if self.tool == Tool::Select {
+            response.selection_modifiers
+        } else {
+            Modifiers::NONE
+        };
+        let edit_click = response.selection_position.filter(|_| self.tool == Tool::Select && !mods.any());
         match &response.leader_action {
             Some(LeaderAction::SelectDimension(i))
                 if matches!(self.tool, Tool::Select | Tool::Move) =>
             {
-                let mods = if self.tool == Tool::Select {
-                    ctx.input(|i| i.modifiers)
-                } else {
-                    Modifiers::NONE
-                };
                 let previous = self.annotations.last_dimension_click.take();
                 let selected = self.annotations.selected_dimensions == [*i];
                 let rows =
@@ -836,10 +841,8 @@ impl Workbench {
                 self.group_click = None;
                 self.array_seed = None;
                 self.error = None;
-                if self.tool == Tool::Select
-                    && !mods.any()
-                    && let (Some(p), t) = ctx.input(|i| (i.pointer.interact_pos(), i.time))
-                {
+                if let Some(p) = edit_click {
+                    let t = ctx.input(|i| i.time);
                     let double = selected
                         && previous.is_some_and(|(index, point, time)| {
                             *i == index
@@ -900,11 +903,6 @@ impl Workbench {
                 let index = *index;
                 let selected = self.annotations.selected_labels == [index];
                 let previous = self.annotations.last_label_click.take();
-                let mods = if self.tool == Tool::Select {
-                    ctx.input(|i| i.modifiers)
-                } else {
-                    Modifiers::NONE
-                };
                 let labels = self.combine_labels(&[index], mods);
                 if !mods.ctrl && !mods.shift {
                     self.select([], Modifiers::NONE);
@@ -913,12 +911,10 @@ impl Workbench {
                 self.array_seed = None;
                 self.annotations.selected_labels = labels;
                 self.error = None;
-                let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
+                let Some(point) = edit_click else {
                     return true;
                 };
-                if self.tool != Tool::Select || ctx.input(|i| i.modifiers.any()) {
-                    return true;
-                }
+                let time = ctx.input(|i| i.time);
                 let (delay, dist) = ctx.options(|o| {
                     (
                         o.input_options.max_double_click_delay,
@@ -1012,7 +1008,7 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn click_plane_frame(&mut self, ctx: &Context, id: u64) {
+    pub(super) fn click_plane_frame(&mut self, ctx: &Context, id: u64, point: Option<egui::Pos2>) {
         if self.busy {
             return;
         }
@@ -1023,9 +1019,8 @@ impl Workbench {
             ));
             return;
         }
-        let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
-            return;
-        };
+        let Some(point) = point else { return };
+        let time = ctx.input(|i| i.time);
         let pane = self.viewport.slot();
         let double = self.annotations.selected_plane == Some(id)
             && self

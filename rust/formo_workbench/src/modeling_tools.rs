@@ -746,7 +746,7 @@ impl Workbench {
             {
                 return;
             }
-            let modifiers = ctx.input(|i| i.modifiers);
+            let modifiers = response.selection_modifiers;
             if let Some(hits) = response.box_hits {
                 self.select(hits, modifiers);
             } else if response.clicked {
@@ -996,7 +996,7 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.tool == Tool::Select && self.edit_path.is_empty() {
-            let mods = ctx.input(|i| i.modifiers);
+            let mods = response.selection_modifiers;
             if !response.box_references.is_empty() {
                 self.select_references(&response.box_references, mods);
                 return;
@@ -1011,7 +1011,7 @@ impl Workbench {
         }
         if let Some(hits) = response.box_hits {
             self.group_click = None;
-            let mods = ctx.input(|i| i.modifiers);
+            let mods = response.selection_modifiers;
             let guides = self.combine_guides(&response.box_guides, mods);
             let dimensions = self.combine_dimensions(&response.box_dimensions, mods);
             let labels = self.combine_labels(&response.box_leaders, mods);
@@ -1024,14 +1024,14 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         if self.tool == Tool::Select && response.clicked && let Some(pick) = response.plane_pick {
             match pick {
-                Ok(id) => self.click_plane_frame(ctx, id),
+                Ok(id) => self.click_plane_frame(ctx, id, response.selection_position),
                 Err(()) => self.error = Some(self.t("Pick a single section frame.","请单击一条没有重叠的剖面框线。").into()),
             }
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if matches!(self.tool, Tool::Select | Tool::Scale) && response.clicked && let Some((_, image)) = &response.reference_pick {
-            self.select_reference(image, ctx.input(|i| i.modifiers));
+            self.select_reference(image, response.selection_modifiers);
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1099,7 +1099,7 @@ impl Workbench {
             }
             if self.tool == Tool::Select {
                 self.group_click = None;
-                let mods = ctx.input(|i| i.modifiers);
+                let mods = response.selection_modifiers;
                 let dimensions = self.combine_dimensions(&response.box_dimensions, mods);
                 let labels = self.combine_labels(&response.box_leaders, mods);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -1252,12 +1252,13 @@ impl Workbench {
         match self.tool {
             Tool::Freehand => {}
             Tool::Select => {
-                let modifiers = ctx.input(|input| input.modifiers);
-                if self.double_click_group(
+                let modifiers = response.selection_modifiers;
+                if self.double_click_group_at(
                     ctx,
                     object
                         .as_deref()
                         .filter(|_| !modifiers.ctrl && !modifiers.shift),
+                    response.selection_position,
                 ) {
                     return;
                 }
