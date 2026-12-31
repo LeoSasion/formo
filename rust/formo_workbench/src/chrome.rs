@@ -302,6 +302,9 @@ fn workbench_style(visuals: egui::Visuals, colors: &palette::Palette) -> egui::S
     controls::apply_visuals(&mut style.visuals, colors);
     style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     style.spacing.interact_size.y = 28.0;
+    // Make overflow discoverable before the pointer enters a menu or panel.
+    // Floating handles do not change the column widths as rows appear.
+    style.spacing.scroll.dormant_handle_opacity = 0.35;
     style.text_styles.insert(
         egui::TextStyle::Body,
         egui::FontId::new(15.0, FontFamily::Proportional),
@@ -861,7 +864,7 @@ pub(crate) fn menu_style(style: &mut egui::Style) {
     style.spacing.menu_margin = egui::Margin::same(12);
     style.spacing.interact_size.y = MENU_ROW_HEIGHT;
     style.spacing.item_spacing = Vec2::new(10.0, MENU_ROW_GAP);
-    style.spacing.button_padding = Vec2::new(14.0, 4.0);
+    style.spacing.button_padding = Vec2::new(SELECTION_LABEL_INSET, 4.0);
     let line = style.visuals.widgets.noninteractive.bg_stroke.color;
     style.visuals.selection.stroke = Stroke::new(1.0_f32, style.visuals.text_color());
     for widget in [
@@ -910,6 +913,15 @@ pub(crate) fn combo_option<T: PartialEq>(
     response
 }
 
+/// Section labels and the commands below share the same left edge.
+pub(crate) fn menu_heading(ui: &mut egui::Ui, label: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(SELECTION_LABEL_INSET);
+        ui.label(egui::RichText::new(label).font(medium(16.)).color(colors(ui).muted));
+    });
+    ui.add_space(4.);
+}
+
 pub(crate) fn menu_list_height(max_height: f32) -> f32 {
     let pitch = MENU_ROW_HEIGHT + MENU_ROW_GAP;
     menu_rows_height(((max_height + MENU_ROW_GAP) / pitch).floor().max(1.) as usize)
@@ -949,17 +961,41 @@ pub(crate) fn menu_row(
 ) -> egui::Response {
     let background = ui.painter().add(egui::Shape::Noop);
     let padding = ui.spacing().button_padding;
+    let gap = ui.spacing().icon_spacing;
     ui.spacing_mut().button_padding.x = SELECTION_LABEL_INSET;
+    let mut binding = shortcut;
+    if !shortcut.is_empty() {
+        ui.spacing_mut().icon_spacing = gap.max(8.0);
+        // egui truncates only the first text, leaving the right column unconstrained.
+        let room = ui.available_width() - 2. * (SELECTION_LABEL_INSET + ui.spacing().icon_spacing);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let width = |text: &str| {
+            ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x
+        };
+        let mut space = room - width(shortcut);
+        if let Some((primary, _)) = shortcut.split_once(" / ")
+            && width(label) > space
+        {
+            binding = primary;
+            space = room - width(primary);
+        }
+        // Avoid measuring ordinary commands again. Reserve enough text for
+        // the start of a long command before displaying an unusually wide chord.
+        if space < 64. && width(label) > space {
+            binding = "";
+        }
+    }
     let response = ui.add_enabled(
         enabled,
         egui::Button::new(label)
-            .shortcut_text(shortcut)
+            .shortcut_text(binding)
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
             .truncate()
             .min_size(Vec2::new(ui.available_width(), MENU_ROW_HEIGHT)),
     );
     ui.spacing_mut().button_padding = padding;
+    ui.spacing_mut().icon_spacing = gap;
     ui.painter().set(
         background,
         list_row_background(&response, selected),
@@ -972,6 +1008,16 @@ pub(crate) fn menu_row(
             label,
         )
     });
+    if binding != shortcut || (!shortcut.is_empty()
+        && response.intrinsic_size.is_some_and(|size| size.x > response.rect.width() + 0.5))
+    {
+        let hint = format!("{label}\n{shortcut}");
+        return if response.enabled() {
+            response.on_hover_text(hint)
+        } else {
+            response.on_disabled_hover_text(hint)
+        };
+    }
     response
 }
 

@@ -910,7 +910,7 @@ impl Workbench {
         {
             return true;
         }
-        ui.set_width(chrome::dialog_width(ui.ctx(), 480.));
+        ui.set_width(chrome::dialog_width(ui.ctx(), 524.));
         chrome::dialog_title(ui, self.t("Insert Model", "插入模型"));
         if let Some(receiver) = &state.pending {
             let result = receiver.try_recv();
@@ -936,9 +936,13 @@ impl Workbench {
             "Choose a file or an open project. Click to place its origin. The initial scale figure stays in the source.",
             "选择文件或已打开的项目，单击放置模型原点。初始比例人物留在源项目。",
         ));
-        ui.add_space(12.);
+        if !self.projects.inactive.is_empty() {
+            ui.add_space(16.);
+            ui.label(RichText::new(self.t("Open Projects", "打开的项目")).font(chrome::medium(18.)));
+        }
         let mut chosen = None;
-        egui::ScrollArea::vertical().max_height(280.).show(ui, |ui| {
+        let height = (chrome::dialog_body_height(ui.ctx()) - 144.).clamp(48., 280.);
+        egui::ScrollArea::vertical().min_scrolled_height(38.).max_height(height).show(ui, |ui| {
             for project in self.projects.inactive.iter().rev() {
                 let path = project.path.as_ref().map(|p| p.display().to_string());
                 let label = self.untitled_label(&project.name, project.path.as_deref()).unwrap_or(&project.name);
@@ -950,7 +954,7 @@ impl Workbench {
                 }
                 #[cfg(feature = "qa-benchmark")]
                 {
-                    let pos = ui.min_rect().left_bottom() + egui::vec2(35., -16.);
+                    let pos = ui.min_rect().left_bottom() + egui::vec2(35., -chrome::MENU_ROW_HEIGHT * 0.5);
                     ui.data_mut(|d| d.insert_temp(egui::Id::new(("qa-insert-model",project.name.clone())),pos));
                 }
             }
@@ -979,24 +983,18 @@ impl Workbench {
     }
 
     pub(super) fn project_menu(&mut self, ui: &mut Ui) {
-        ui.set_width(360.0);
-        ui.spacing_mut().item_spacing.y = 3.0;
-        let rows = 1
-            + self.projects.inactive.len()
-            + self
-                .projects
-                .store
-                .as_ref()
-                .map_or(0, |store| store.recent().len());
-        let list_height = (ui.ctx().content_rect().height() - 205.0).max(120.0);
-        if 35.0 * rows as f32 + 70.0 > list_height {
-            egui::ScrollArea::vertical()
-                .max_height(list_height)
-                .show(ui, |ui| self.project_menu_list(ui));
-        } else {
-            self.project_menu_list(ui);
-        }
+        ui.set_width(360.);
+        // Keep the commands below the scroll area reachable with long recent lists.
+        let height = ui.ctx().content_rect().height()
+            - chrome::CAPTION_HEIGHT - chrome::menu_rows_height(3) - 84.;
+        egui::ScrollArea::vertical()
+            .max_height(height.max(chrome::MENU_ROW_HEIGHT))
+            .min_scrolled_height(chrome::MENU_ROW_HEIGHT)
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.project_menu_list(ui));
+        ui.add_space(6.);
         ui.separator();
+        ui.add_space(6.);
         for action in [
             super::Action::Open,
             super::Action::RecoverProjects,
@@ -1010,17 +1008,17 @@ impl Workbench {
     fn project_menu_list(&mut self, ui: &mut Ui) {
         let active_label = self.t("Open Projects", "打开的项目");
         let dirty_label = self.t("Unsaved", "未保存");
-        ui.add_space(5.0);
-        ui.label(RichText::new(active_label).strong());
+        chrome::menu_heading(ui, active_label);
         let active = self.session.is_some();
         if active {
+            let path = self.document_path.as_ref().map(|p| p.to_string_lossy());
             if project_row(
                 ui,
                 self.document_label(),
                 "✓",
                 true,
                 !self.busy,
-                self.document_label(),
+                path.as_deref().unwrap_or_else(|| self.document_label()),
             ) {
                 ui.close();
             }
@@ -1028,13 +1026,14 @@ impl Workbench {
         let mut switch = None;
         for project in self.projects.inactive.iter().rev() {
             let label = self.untitled_label(&project.name, project.path.as_deref()).unwrap_or(&project.name);
+            let path = project.path.as_ref().map(|p| p.to_string_lossy());
             if project_row(
                 ui,
                 label,
                 if project.dirty { dirty_label } else { "" },
                 false,
                 !self.busy,
-                label,
+                path.as_deref().unwrap_or(label),
             ) {
                 switch = Some(project.session.clone());
             }
@@ -1050,8 +1049,8 @@ impl Workbench {
             .map(ProjectStore::recent)
             .unwrap_or_default();
         if !recent.is_empty() {
-            ui.separator();
-            ui.label(RichText::new(self.t("Recent Files", "最近文件")).strong());
+            ui.add_space(16.);
+            chrome::menu_heading(ui, self.t("Recent Files", "最近文件"));
         }
         let mut open = None;
         for path in recent {
@@ -1177,7 +1176,7 @@ fn project_row(
         enabled,
         egui::Button::new("")
             .frame(false)
-            .min_size(Vec2::new(ui.available_width(), 32.0)),
+            .min_size(Vec2::new(ui.available_width(), chrome::MENU_ROW_HEIGHT)),
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, enabled, current, label)
@@ -1187,7 +1186,7 @@ fn project_row(
     } else if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(response.rect, 0, chrome::colors(ui).line);
     }
-    let rect = response.rect.shrink2(Vec2::new(12.0, 0.0));
+    let rect = response.rect.shrink2(Vec2::new(chrome::SELECTION_LABEL_INSET, 0.));
     let suffix_width = if suffix.is_empty() {
         0.0
     } else {
@@ -1200,14 +1199,12 @@ fn project_row(
                 if current { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
             )
             .width()
-            + 10.0
+            + 16.0
     };
     let title = Rect::from_min_max(rect.min, rect.max - Vec2::new(suffix_width, 0.0));
-    ui.painter().with_clip_rect(title).text(
-        title.left_center(),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(17.0),
+    super::inspector::row_label(
+        ui, title, label, 0.,
+        FontId::proportional(17.),
         if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
     );
     response.on_hover_text(tooltip).clicked()

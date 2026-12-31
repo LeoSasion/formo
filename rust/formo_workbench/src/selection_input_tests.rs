@@ -59,6 +59,8 @@ mod selection_cancel;
 mod status_layout;
 #[path = "selection_input_tests/panel_layout.rs"]
 mod panel_layout;
+#[path = "selection_input_tests/menu_spacing.rs"]
+mod menu_spacing;
 #[path = "selection_input_tests/annotation_spacing.rs"]
 mod annotation_spacing;
 #[path = "selection_input_tests/move_fields_layout.rs"]

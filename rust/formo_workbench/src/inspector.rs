@@ -901,6 +901,9 @@ impl Workbench {
             self.toggle_animation_panel();
             ui.close();
         }
+        if matches!(self.panel, Panel::Structure | Panel::Scenes) {
+            ui.add_space(10.);
+        }
         self.menu_item(ui, Action::ShowPanel(Panel::Components));
         self.menu_item(ui, Action::ShowPanel(Panel::Parts));
         #[cfg(not(target_arch = "wasm32"))]
@@ -917,6 +920,7 @@ impl Workbench {
         }
         #[cfg(windows)]
         self.menu_item(ui, Action::ShowPanel(Panel::PhotoMatch));
+        ui.add_space(10.);
         self.menu_item(ui, Action::TogglePanel);
     }
 

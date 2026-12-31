@@ -932,6 +932,17 @@ impl Action {
             ))
     }
 
+    fn menu_gap(self) -> f32 {
+        match self {
+            ImportImage | Save | Close | Cut | SelectAll | RenameSelection
+            | Tool(super::Tool::Circle | super::Tool::Arc | super::Tool::Rotate
+                | super::Tool::Flip | super::Tool::Offset)
+            | Section | SolidTools | ShowPanel(Panel::Structure) | TogglePanel | DocumentUnits
+            | About => 14.,
+            _ => 0.,
+        }
+    }
+
     pub(super) fn visible(self, app: &Workbench) -> bool {
         // The independent host cannot present service-only commands as
         // available. Menus, keyboard shortcuts and search share this gate.
@@ -2935,7 +2946,8 @@ impl Workbench {
     pub(super) fn tools_menu(&mut self, ui: &mut Ui, width: f32) {
         let button = self.command_dropdown(ui, "toolbox", self.t("Toolbox", "工具箱"), width, true);
         chrome::menu(&button).show(|ui| {
-            ui.set_min_width(236.0);
+            // The toolbox carries the same long names and bindings as Tools and Draw.
+            ui.set_width(self.command_menu_width());
             self.menu_item(ui, Search);
             #[cfg(not(target_arch = "wasm32"))]
             self.menu_item(ui, CustomizeRail);
@@ -2969,6 +2981,31 @@ impl Workbench {
         });
     }
 
+    // End the first page of a submenu on a complete row. Only visible
+    // commands and the gaps above them contribute to its height.
+    fn submenu_height(&self, group: &[Action], room: f32) -> f32 {
+        if group == CAMERA {
+            // The standard views use a separate two-column header.
+            return chrome::menu_list_height(room);
+        }
+        let mut height = chrome::MENU_ROW_HEIGHT;
+        let mut rows = 0;
+        let mut gaps = 0.;
+        for &action in group {
+            if !action.visible(self) {
+                continue;
+            }
+            gaps += action.menu_gap();
+            rows += 1 + usize::from(action == SelectNone); // Select submenu
+            let bottom = chrome::menu_rows_height(rows) + gaps;
+            if bottom > room {
+                break;
+            }
+            height = bottom;
+        }
+        height
+    }
+
     pub(super) fn main_menu(&mut self, ui: &mut Ui) {
         ui.set_min_width(224.0);
         for ((en, zh), group) in [
@@ -2980,11 +3017,13 @@ impl Workbench {
             (("Window", "窗口"), WINDOW),
             (("Help", "帮助"), HELP),
         ] {
+            if group == CAMERA || group == WINDOW {
+                ui.add_space(8.0);
+            }
             ui.menu_button(self.t(en, zh), |ui| {
                 ui.set_width(self.command_menu_width());
-                let height = chrome::menu_list_height(
-                    (ui.ctx().content_rect().height() - 190.0).clamp(196., 760.),
-                );
+                let room = (ui.ctx().content_rect().height() - 190.0).clamp(196., 760.);
+                let height = self.submenu_height(group, room);
                 ui.set_max_height(height);
                 egui::ScrollArea::vertical()
                     .id_salt(("main-menu", en))
@@ -2996,6 +3035,10 @@ impl Workbench {
                             ui.separator();
                         }
                         for &action in group {
+                            let gap = action.menu_gap();
+                            if gap > 0. && action.visible(self) {
+                                ui.add_space(gap);
+                            }
                             self.menu_item(ui, action);
                             if action == SelectNone {
                                 self.selection_menu(ui, false);
@@ -3383,7 +3426,7 @@ impl Workbench {
             return;
         }
         chrome::context_menu(response).show(|ui| {
-            ui.set_min_width(204.0);
+            ui.set_min_width(if self.chinese { 204.0 } else { 248.0 });
             if cube_menu {
                 for action in [Perspective, TwoPoint, Parallel] {
                     self.menu_item(ui, action);
@@ -3398,6 +3441,10 @@ impl Workbench {
             if self.direct_pick_menu(ui, response) {
                 return;
             }
+            // Reserve both columns before drawing Repeat or any scrollable commands.
+            ui.set_min_width(if self.geometry_with_project_rows() {
+                self.command_menu_width()
+            } else if self.chinese { 256.0 } else { 312.0 });
             #[cfg(not(target_arch = "wasm32"))]
             if self.reference_selection().len() > 1 {
                 self.menu_item(ui, MakeGroup);

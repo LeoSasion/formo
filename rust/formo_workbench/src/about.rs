@@ -232,7 +232,7 @@ impl Workbench {
         }
         let mut close = false;
         let response = chrome::modal(ctx, "about formo", |ui| {
-            ui.set_width(chrome::dialog_width(ctx, 540.0));
+            ui.set_width(chrome::dialog_width(ctx, 604.));
             ui.horizontal(|ui| {
                 ui.heading(self.t("About FORMO", "关于 FORMO"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -241,44 +241,34 @@ impl Workbench {
                         .clicked();
                 });
             });
-            ui.label(
-                RichText::new(APP_NAME)
-                    .font(FontId::new(31.0, chrome::brand_family())),
-            );
-            #[cfg(not(target_arch = "wasm32"))]
-            ui.horizontal(|ui| {
-                for (show_updates, title) in [
-                    (false, self.t("Version", "版本")),
-                    (true, self.t("Updates", "更新")),
-                ] {
-                    if show_updates && self.is_native() {
-                        continue;
+            ui.add_space(8.);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .max_height(chrome::dialog_body_height(ctx))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(APP_NAME).font(FontId::new(31., chrome::brand_family())));
+                    ui.add_space(10.);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !self.is_native() {
+                        ui.horizontal(|ui| {
+                            for (updates, title) in [
+                                (false, self.t("Version", "版本")),
+                                (true, self.t("Updates", "更新")),
+                            ] {
+                                if chrome::text_tab(
+                                    ui, title, self.about.updates == updates, egui::vec2(112., 38.),
+                                ).clicked() {
+                                    self.about.updates = updates;
+                                }
+                            }
+                        });
                     }
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(104.0, 36.0), egui::Sense::click());
-                    let selected = self.about.updates == show_updates;
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title)
-                    });
-                    ui.painter().add(chrome::horizontal_control_background(&response, rect, selected));
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        title,
-                        FontId::proportional(14.0),
-                        chrome::colors(ui).ink,
-                    );
-                    if response.clicked() {
-                        self.about.updates = show_updates;
+                    if self.about.updates {
+                        self.about_update_page(ui, checking);
+                    } else {
+                        self.about_version_page(ui);
                     }
-                }
-            });
-            ui.separator();
-            if self.about.updates {
-                self.about_update_page(ui, checking);
-            } else {
-                self.about_version_page(ui);
-            }
+                });
             chrome::dialog_footer(ui, |ui| {
                 close |= ui
                     .add(chrome::dialog_primary(self.t("Close", "关闭")))
@@ -302,7 +292,8 @@ impl Workbench {
     }
 
     fn about_version_page(&self, ui: &mut Ui) {
-        ui.label(RichText::new(self.t("Version", "版本")).strong());
+        let column = if self.chinese { 118. } else { 156. };
+        ui.spacing_mut().item_spacing.x = 22.;
         for (label, value) in [
             (self.t("Project version", "项目版本"), self.about.version(self.is_native())),
             (self.t("Client", "客户端"), self.about_client()),
@@ -312,12 +303,12 @@ impl Workbench {
             ),
             (self.t("Graphics adapter", "图形适配器"), self.about.adapter.as_str()),
         ] {
-            super::inspector::field_row(ui, label, |ui| {
-                ui.label(value);
+            super::inspector::field_row_with_label_width(ui, label, column, |ui| {
+                ui.add(egui::Label::new(value).wrap());
             });
         }
-        ui.separator();
-        ui.label(RichText::new(self.t("Resources", "资源")).strong());
+        ui.add_space(22.);
+        ui.label(RichText::new(self.t("Resources", "资源")).font(chrome::medium(18.)));
         ui.horizontal_wrapped(|ui| {
             if ui.link(self.t("Documentation", "文档")).clicked() {
                 self.open_documentation(ui.ctx());
@@ -326,6 +317,7 @@ impl Workbench {
                 self.open_release_notes(ui.ctx());
             }
         });
+        ui.add_space(6.);
         ui.label(
             RichText::new("GPL-3.0-or-later")
                 .color(chrome::colors(ui).muted)

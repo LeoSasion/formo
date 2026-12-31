@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke, Ui, Vec2};
 use serde::{Deserialize, Serialize};
 
-use super::{Workbench, inspector::field_row};
+use super::Workbench;
 use crate::{
     chrome,
     viewport::{NavigationPreferences, SelectionOutline},
@@ -85,13 +85,14 @@ impl Default for GroupPreferences {
 
 fn preference_row(ui: &mut Ui, label: &str, widgets: impl FnOnce(&mut Ui, egui::Id)) {
     let width = ui.available_width();
-    if width < 434.0 {
+    if width < 488.0 {
         let caption = ui.label(label).id;
         ui.horizontal(|ui| widgets(ui, caption));
         return;
     }
     ui.horizontal(|ui| {
-        let indent = (width * 0.32).round().max(152.0) - ui.spacing().item_spacing.x;
+        // Share the field edge from page to page, including “Outside the open group”.
+        let indent = 192.0 - ui.spacing().item_spacing.x;
         let caption = ui.allocate_ui_with_layout(
             Vec2::new(indent, 38.0),
             Layout::left_to_right(Align::Center),
@@ -257,13 +258,16 @@ impl Workbench {
                 self.t("Automatically save recovery copies", "自动保存恢复副本"),
             );
             ui.add_enabled_ui(save.auto_recovery, |ui| {
-                field_row(ui, self.t("Save interval", "保存间隔"), |ui| {
-                    let _minutes = ui.add(
-                        egui::DragValue::new(&mut save.recovery_minutes)
-                            .range(1..=60)
-                            .suffix(" min")
-                            .update_while_editing(false),
-                    );
+                preference_row(ui, self.t("Save interval", "保存间隔"), |ui, caption| {
+                    ui.spacing_mut().interact_size = Vec2::new(100.0, 38.0);
+                    let _minutes = ui
+                        .add(
+                            egui::DragValue::new(&mut save.recovery_minutes)
+                                .range(1..=60)
+                                .suffix(" min")
+                                .update_while_editing(false),
+                        )
+                        .labelled_by(caption);
                     #[cfg(feature = "qa-benchmark")]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new("qa-recovery-minutes"), _minutes.rect.center())
@@ -283,18 +287,20 @@ impl Workbench {
                 data.insert_temp(egui::Id::new("qa-recovery"), _auto.center());
                 data.insert_temp(egui::Id::new("qa-previous-file"), _previous.center());
             });
-            ui.add_space(10.0);
-            ui.separator();
+            ui.add_space(20.0);
         }
         ui.label(
             RichText::new(self.t("File and History", "文件与历史")).font(chrome::medium(19.0)),
         );
-        field_row(ui, self.t("Undo steps", "撤销步数"), |ui| {
-            let _undo = ui.add(
-                egui::DragValue::new(&mut save.undo_steps)
-                    .range(0..=5000)
-                    .update_while_editing(false),
-            );
+        preference_row(ui, self.t("Undo steps", "撤销步数"), |ui, caption| {
+            ui.spacing_mut().interact_size = Vec2::new(100.0, 38.0);
+            let _undo = ui
+                .add(
+                    egui::DragValue::new(&mut save.undo_steps)
+                        .range(0..=5000)
+                        .update_while_editing(false),
+                )
+                .labelled_by(caption);
             #[cfg(feature = "qa-benchmark")]
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("qa-undo-depth"), _undo.rect.center()));
@@ -315,22 +321,26 @@ impl Workbench {
             GroupMode::Fade => self.t("Fade", "淡化"),
             GroupMode::Hide => self.t("Hide", "隐藏"),
         };
-        ui.label(self.t("Outside the open group", "组外几何"));
-        chrome::combo_box("edit-rest-mode")
-            .width(ui.available_width().min(220.0))
-            .selected_text(mode_name(edit.mode))
-            .show_ui(ui, |ui| {
+        choice(
+            ui,
+            "edit-rest-mode",
+            self.t("Outside the open group", "组外几何"),
+            mode_name(edit.mode),
+            |ui| {
                 for mode in [GroupMode::Normal, GroupMode::Fade, GroupMode::Hide] {
                     if chrome::combo_option(ui, &mut edit.mode, mode, mode_name(mode)).clicked() {
                         ui.close();
                     }
                 }
-            });
+            },
+        );
         ui.add_enabled_ui(edit.mode == GroupMode::Fade, |ui| {
-            field_row(ui, self.t("Fade intensity", "淡化强度"), |ui| {
-                ui.add(egui::Slider::new(&mut edit.fade_strength, 0..=100).suffix(" %"));
+            preference_row(ui, self.t("Fade intensity", "淡化强度"), |ui, caption| {
+                ui.add(egui::Slider::new(&mut edit.fade_strength, 0..=100).suffix(" %"))
+                    .labelled_by(caption);
             });
         });
+        ui.add_space(8.0);
         let _peers = preference_checkbox(
             ui,
             &mut edit.hide_similar,
