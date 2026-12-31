@@ -4203,7 +4203,7 @@ impl Workbench {
                             self.north_hint()
                         } else {
                             let mut hint = self
-                                .tool_hint(chrome::narrow_workspace(chrome::layout_width(ctx)));
+                                .tool_hint(ctx, chrome::narrow_workspace(chrome::layout_width(ctx)));
                             if self.is_native()
                                 && self.tool == Tool::Select
                                 && matches!(self.gesture, Gesture::Idle)
@@ -5928,7 +5928,6 @@ impl eframe::App for Workbench {
         }
         self.about_dialog(ctx);
         self.poll_bevel(ctx);
-        self.capture_shortcut(ctx);
         self.annotation_dialog(ctx);
         self.drafting_dialog(ctx);
         self.styles_dialog(ctx);

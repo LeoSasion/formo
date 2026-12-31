@@ -82,7 +82,7 @@ impl Tool {
             Self::Protractor => ("Protractor", "量角器", "rotate", None),
             Self::Freehand => ("Freehand", "自由线", "line", None),
             Self::ChangeAxes => ("Change Axes", "调整绘图轴", "guide_point", None),
-            Self::Extrude => ("Extrude", "拉伸", "pushpull", Some((P, "P"))),
+            Self::Extrude => ("Push/Pull", "推拉", "pushpull", Some((P, "P"))),
             Self::Move => ("Move", "移动", "move", Some((M, "M"))),
             Self::Rotate => ("Rotate", "旋转", "rotate", Some((Q, "Q"))),
             Self::Scale => ("Scale", "缩放", "scale", Some((S, "S"))),
@@ -3900,7 +3900,7 @@ impl Workbench {
             ))
     }
 
-    pub(super) fn tool_hint(&self, narrow: bool) -> String {
+    pub(super) fn tool_hint(&self, ctx: &Context, narrow: bool) -> String {
         if self.drawing_surface_circle() && !(12..=256).contains(&self.circle_sides) {
             let count = self.circle_sides;
             return if self.chinese {
@@ -3938,6 +3938,18 @@ impl Workbench {
                 self.t("Enter a new distance from the original position. Esc finishes.", "输入相对原位置的新距离，Esc 结束修改。")
             }.into();
         }
+        let key = |tool| self.shortcuts.first_label(super::Action::Tool(tool), ctx);
+        let move_tip = |vertex: bool| {
+            let binding = key(Tool::Move);
+            if binding.is_empty() {
+                self.t(". Use the Move tool.", "，使用移动工具。").to_owned()
+            } else if self.chinese {
+                let verb = if vertex { "联动移动" } else { "移动" };
+                format!("，按 {binding} {verb}。")
+            } else {
+                format!(". Press {binding} to move.")
+            }
+        };
         if self.tool == Tool::Select
             && self.array_seed.is_none()
             && let Some(text) = self.selection_hint_text()
@@ -3947,11 +3959,7 @@ impl Workbench {
             } else {
                 self.t(" Esc exits the current edit.", "Esc 退出当前编辑。")
             };
-            return if self.chinese {
-                format!("已选 {text}，按 M 移动。{exit}")
-            } else {
-                format!("Selected {text}. Press M to move.{exit}")
-            };
+            return format!("{}{text}{}{exit}", self.t("Selected ", "已选 "), move_tip(false));
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.tool == Tool::Move && self.array_seed.is_none()
@@ -4060,7 +4068,23 @@ impl Workbench {
             } else if self.tool == Tool::Move {
                 self.t("Pick a base point or drag to move the selection.", "指定基点或拖动选中的图片。")
             } else {
-                self.t("M moves, Q rotates, S scales. Esc deselects.", "M 移动，Q 旋转，S 缩放，Esc 取消选择。")
+                let transform = |tool: Tool, verb: &str| {
+                    let binding = key(tool);
+                    if binding.is_empty() {
+                        tool.label(self.chinese).to_owned()
+                    } else {
+                        format!("{binding} {}", self.t(verb, tool.label(true)))
+                    }
+                };
+                let moving = transform(Tool::Move, "moves");
+                let rotating = transform(Tool::Rotate, "rotates");
+                let scaling = transform(Tool::Scale, "scales");
+                let n = images.len();
+                return if self.chinese {
+                    format!("{n} 张图片   {moving}，{rotating}，{scaling}，Esc 取消选择。")
+                } else {
+                    format!("{n} images   {moving}, {rotating}, {scaling}. Esc deselects.")
+                };
             };
             return format!("{} {}   {hint}", images.len(), self.t("images", "张图片"));
         }
@@ -4213,17 +4237,18 @@ impl Workbench {
         let pair = match (&self.tool, &self.gesture) {
             (Tool::Select, _) if self.part_selection.is_some() => {
                 let part = self.part_selection.as_ref().unwrap();
+                let tip = move_tip(part.vertex().is_some());
                 if !part.vertices.is_empty() && part.vertex().is_none() {
                     return if self.chinese {
                         format!(
-                            "已选 {} 个点、{} 条边、{} 个面，按 M 移动。",
+                            "已选 {} 个点、{} 条边、{} 个面{tip}",
                             part.vertices.len(),
                             part.edges.len(),
                             part.faces.len()
                         )
                     } else {
                         format!(
-                            "Selected vertices {}, edges {}, faces {}. Press M to move.",
+                            "Selected vertices {}, edges {}, faces {}{tip}",
                             part.vertices.len(),
                             part.edges.len(),
                             part.faces.len()
@@ -4231,16 +4256,11 @@ impl Workbench {
                     };
                 }
                 if part.vertex().is_some() {
-                    return self
-                        .t(
-                            "Vertex selected. Press M to move.",
-                            "已选顶点，按 M 联动移动。",
-                        )
-                        .into();
+                    return format!("{}{tip}", self.t("Vertex selected", "已选顶点"));
                 }
                 return if self.chinese {
                     format!(
-                        "已选 {} 个面、{} 条边，按 M 移动。",
+                        "已选 {} 个面、{} 条边{tip}",
                         part.faces.len(),
                         part.edges.len()
                     )
@@ -4256,16 +4276,26 @@ impl Workbench {
                         "edges"
                     };
                     format!(
-                        "{} {faces}, {} {edges} selected. Press M to move.",
+                        "{} {faces}, {} {edges} selected{tip}",
                         part.faces.len(),
                         part.edges.len()
                     )
                 };
             }
-            (Tool::Select, _) if self.is_native() => (
-                "Double-click a face or edge for its neighbors. Triple-click for connected geometry. M moves.",
-                "单击选点、边或面，双击选面和周边或边和邻面，三击选相连几何，按 M 移动。",
-            ),
+            (Tool::Select, _) if self.is_native() => {
+                let binding = key(Tool::Move);
+                let hint = self.t(
+                    "Double-click a face or edge for its neighbors. Triple-click for connected geometry.",
+                    "单击选点、边或面，双击选面和周边或边和邻面，三击选相连几何。",
+                );
+                return if binding.is_empty() {
+                    hint.into()
+                } else if self.chinese {
+                    format!("{}，按 {binding} 移动。", hint.trim_end_matches('。'))
+                } else {
+                    format!("{hint} {binding} moves.")
+                };
+            }
             (Tool::Select, _) if narrow => (
                 "Click to select. Middle-drag to orbit, scroll to zoom.",
                 "单击选中，中键环绕，滚轮缩放。",

@@ -356,7 +356,7 @@ impl Replay {
             42..=44 => self.pointer(raw, [2., 1., 0.], button(n - 42))?,
             45..=47 => self.pointer(raw, [1.015, 0., 0.], button(n - 45))?,
             48 => {
-                let hint = self.app.tool_hint(false);
+                let hint = self.app.tool_hint(ctx, false);
                 check(
                     hint.contains("original arc") || hint.contains("原弧"),
                     "explain that the original arc stays",
@@ -5562,7 +5562,7 @@ impl Replay {
                 )?;
             }
             38 => {
-                let hint = self.app.tool_hint(false);
+                let hint = self.app.tool_hint(ctx, false);
                 check(
                     self.app.alternate_mode
                         && (hint.contains("Pick a destination or type a distance. Dimensions and labels stay in place.")
@@ -19135,7 +19135,7 @@ impl Replay {
                     (_, true) => "2 个面 · 1 个组件实例",
                     (_, false) => "2 faces · 1 component instance",
                 };
-                check(self.app.tool_hint(false).contains(summary), "mixed selection labels")?;
+                check(self.app.tool_hint(ctx, false).contains(summary), "mixed selection labels")?;
                 if n != 68 {
                     key(raw, if n == 13 { Key::M } else { Key::Q }, plain);
                 }
@@ -25952,7 +25952,7 @@ impl Replay {
                 key(raw, Key::V, ctrl);
             }
             19 => {
-                let hint = self.app.tool_hint(false);
+                let hint = self.app.tool_hint(ctx, false);
                 check(
                     hint.contains("Click to place") || hint.contains("单击放置"),
                     "paste guidance in group",
@@ -28253,7 +28253,7 @@ impl Replay {
             65..=67 => self.pointer(raw, [2., 0.16, 0.], button(n - 65))?,
             68..=70 => self.pointer(raw, [-2., 1.5, 0.], button(n - 68))?,
             71 => check(
-                self.app.tool_hint(false).contains("90.0°") && !self.app.dirty,
+                self.app.tool_hint(ctx, false).contains("90.0°") && !self.app.dirty,
                 "protractor reads 90 degrees without writing",
             )?,
             72 => key(raw, Key::Space, Modifiers::NONE),

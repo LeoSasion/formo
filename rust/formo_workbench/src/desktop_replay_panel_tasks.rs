@@ -215,7 +215,7 @@ impl Replay {
             if phase < 2 {
                 if phase == 0 {
                     if n == 23 {
-                        let hint = self.app.tool_hint(false);
+                        let hint = self.app.tool_hint(ctx, false);
                         check(
                             matches!(self.app.gesture, Gesture::Drawing(_, Some(_)))
                                 && hint.contains("12")

@@ -1100,6 +1100,16 @@ fn tool_caption(
     layout(font)
 }
 
+pub(crate) fn reveal_on_focus(ui: &egui::Ui, response: &egui::Response) {
+    if response.gained_focus() {
+        // The clip extends past the visible list to allow for strokes.
+        let target = response.rect.expand(ui.visuals().clip_rect_margin);
+        if !ui.clip_rect().contains_rect(target) {
+            ui.scroll_to_rect(target, None);
+        }
+    }
+}
+
 pub(crate) fn paint_sidebar_tool(
     ui: &egui::Ui,
     response: &egui::Response,

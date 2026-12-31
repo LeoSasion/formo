@@ -182,7 +182,7 @@ fn plate_task_circle_repair_segment_count_keeps_the_picked_center() {
     let start = center.position;
     for chinese in [true, false] {
         t.app.chinese = chinese;
-        let hint = t.app.tool_hint(chinese);
+        let hint = t.app.tool_hint(&t.ctx, chinese);
         assert!(
             hint.contains("7")
                 && hint.contains("12")
@@ -223,7 +223,7 @@ fn plate_task_circle_repair_segment_count_keeps_the_picked_center() {
         assert!(matches!(&t.app.gesture, Gesture::Drawing(p, Some(_)) if p.position == start));
         assert_eq!(t.saved_scene(), before);
     }
-    assert!(!t.app.tool_hint(false).contains("24s"));
+    assert!(!t.app.tool_hint(&t.ctx, false).contains("24s"));
     t.enter("250mm");
     assert_eq!(rings(&t, 7, 36).values().copied().collect::<Vec<_>>(), [24]);
     assert!(
