@@ -43,8 +43,19 @@ pub(crate) fn color_edit(
 ) -> egui::Response {
     let alpha = opacity.as_deref().copied().unwrap_or(100);
     let text = hex(*value);
-    let mut button =
-        ui.add(egui::Button::new(format!("     {text}")).min_size(Vec2::new(104.0, 32.0)));
+    // Keep the swatch and the first digit aligned even when the hex digits
+    // have different widths or the surrounding form stretches the button.
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let ink = colors(ui).ink;
+    let code = ui.painter().layout_no_wrap(text.clone(), font, ink);
+    let width = (code.size().x + 40.).max(104.);
+    let mut button = ui.add(egui::Button::new("").min_size(Vec2::new(width, 32.)));
+    button.widget_info(|| egui::WidgetInfo::labeled(
+        egui::WidgetType::Button, button.enabled(), format!("{label} {text}"),
+    ));
+    ui.painter().galley(
+        button.rect.left_center() + Vec2::new(32., -code.size().y * 0.5), code, ink,
+    );
     let swatch = Rect::from_center_size(
         button.rect.left_center() + Vec2::new(14.0, 0.0),
         Vec2::splat(16.0),

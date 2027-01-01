@@ -74,7 +74,7 @@ impl Workbench {
     ) -> Option<usize> {
         let mut target = None;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
             ui.spacing_mut().button_padding.x = 4.0;
             let size = egui::Vec2::splat(34.0);
             for (icon, fallback, destination, en, zh) in [
@@ -119,8 +119,12 @@ impl Workbench {
     }
 
     pub(super) fn rail_editor(&mut self, ui: &mut Ui, editor: &mut Editor) -> bool {
-        ui.set_width(chrome::dialog_width(ui.ctx(), 410.));
+        ui.set_width(chrome::dialog_width(ui.ctx(), 472.));
+        // Avoid inheriting the previous modal's height. The list and footer
+        // share the workbench's dialog height budget.
+        ui.set_max_height(ui.ctx().content_rect().height());
         chrome::dialog_title(ui, self.t("Customize Toolbar", "自定义工具栏"));
+        let top = ui.next_widget_position().y;
         ui.colored_label(
             chrome::colors(ui).muted,
             self.t(
@@ -136,25 +140,51 @@ impl Workbench {
         }
         let count = editor.tools.len();
         let mut change = None;
-        ui.add_space(10.);
+        ui.add_space(14.);
+        // Keep whole rows visible on opening, including the boundary
+        // between toolbar tools and those available only in the menus.
+        const GAP: f32 = 10.;
+        const GROUP_SPACE: f32 = 16.;
+        let pitch = ui.spacing().interact_size.y + GAP;
+        // The shared budget already accounts for the title and footer.
+        let intro = ui.next_widget_position().y - top;
+        let warning = if editor.error.is_some() { 50. } else { 0. };
+        let available = chrome::dialog_body_height(ui.ctx()) - intro - warning;
+        let visible = ((available - GROUP_SPACE + GAP) / pitch)
+            .floor()
+            .clamp(2., 10.);
+        let divider = if (count as f32) < visible {
+            GROUP_SPACE
+        } else {
+            0.
+        };
+        ui.spacing_mut().scroll.floating_allocated_width = 14.;
         egui::ScrollArea::vertical()
-            .max_height((chrome::dialog_body_height(ui.ctx()) - 72.).clamp(92., 440.))
+            .min_scrolled_height(0.)
+            .max_height(visible * pitch - GAP + divider)
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = GAP;
                 for (i, tool) in rows.into_iter().enumerate() {
                     if i == count {
-                        ui.separator();
+                        ui.add_space(GROUP_SPACE);
+                        ui.painter().hline(
+                            ui.max_rect().x_range(),
+                            ui.next_widget_position().y - (GAP + GROUP_SPACE) * 0.5,
+                            (1.0_f32, chrome::colors(ui).line),
+                        );
                     }
                     ui.push_id(tool.label(false), |ui| {
                         ui.horizontal(|ui| {
                             let mut checked = i < count;
                             let name = tool.label(self.chinese);
-                            if ui
-                                .add_enabled(
-                                    !checked || count > 1,
-                                    egui::Checkbox::new(&mut checked, name),
-                                )
-                                .changed()
-                            {
+                            ui.add_enabled_ui(!checked || count > 1, |ui| {
+                                super::document_preferences::preference_checkbox(
+                                    ui,
+                                    &mut checked,
+                                    name,
+                                );
+                            });
+                            if checked != (i < count) {
                                 change = Some((tool, i, None));
                             }
                             let keys = self.shortcuts.label(Action::Tool(tool), ui.ctx());
@@ -207,6 +237,59 @@ impl Workbench {
             }
         });
         finished
+    }
+}
+
+#[test]
+fn rail_editor_opens_on_complete_rows_in_both_languages() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    let desktop = egui::vec2(1280., 720.) / 0.875;
+    let compact = egui::vec2(700., 500.);
+    for (size, chinese, visible) in [
+        (desktop, false, 10),
+        (desktop, true, 10),
+        (compact, false, 5),
+        (compact, true, 5),
+    ] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        app.chinese = chinese;
+        let mut editor = Editor::new(&Tool::RAIL);
+        let mut names = Tool::RAIL.to_vec();
+        names.extend(
+            app.available_rail_tools()
+                .into_iter()
+                .filter(|t| !Tool::RAIL.contains(t)),
+        );
+        let mut frame = egui::FullOutput::default();
+        for _ in 0..3 {
+            frame = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    chrome::modal(ctx, "rail-test", |ui| app.rail_editor(ui, &mut editor));
+                },
+            );
+        }
+        let labels = names.into_iter().take(visible).map(|tool| tool.label(chinese));
+        for label in labels.chain([
+            app.t(
+                "Choose tools for the left side. Other tools stay in the menus.",
+                "选择在左侧显示的工具。隐藏的工具仍可从菜单打开。",
+            ),
+            app.t("Apply", "应用"),
+        ]) {
+            assert!(frame.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(text)
+                    if text.galley.text() == label && !text.galley.elided
+                    && text.galley.rows.len() == 1
+                    && screen.intersect(s.clip_rect).contains_rect(egui::Rect::from_min_size(text.pos, text.galley.size())))
+            }), "missing, wrapped or clipped {label} at {size:?}");
+        }
+        assert_eq!(editor.tools, Tool::RAIL);
     }
 }
 

@@ -3,7 +3,7 @@ use glam::Vec3;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Gesture, Panel, Tool, Workbench, drafting::committed_field, inspector::field_row};
+use super::{Gesture, Panel, Tool, Workbench, drafting::committed_field};
 use crate::{
     chrome,
     viewport::{BoxDrag, SectionBoxFrame, ViewportResponse, ViewportTool},
@@ -608,9 +608,7 @@ impl Annotations {
             }
             self.selected_labels.clear();
             self.selected_dimensions.clear();
-            self.plane_click = None;
-            self.last_dimension_click = None;
-            self.last_label_click = None;
+            self.end_selection_clicks();
             self.leader_start = None;
             if matches!(self.draft, Some(Draft::Text { .. })) {
                 self.draft = None;
@@ -634,6 +632,12 @@ impl Annotations {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Annotations {
+    pub(super) fn end_selection_clicks(&mut self) {
+        self.plane_click = None;
+        self.last_dimension_click = None;
+        self.last_label_click = None;
+    }
+
     pub(super) fn selected_rows_editable(&self) -> bool {
         self.visit_selected_layers(|_| {})
     }
@@ -667,6 +671,30 @@ impl Annotations {
             &mut visit,
         )
     }
+}
+
+pub(super) fn annotation_field(ui: &mut Ui, chinese: bool, label: &str, field: impl FnOnce(&mut Ui)) {
+    let width = if chinese { 102.0 } else { 128.0 };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.;
+        super::inspector::field_row_with_label_width(ui, label, width, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            let inactive = &mut ui.visuals_mut().widgets.inactive;
+            inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+            inactive.bg_stroke = egui::Stroke::NONE;
+            field(ui);
+        });
+    });
+}
+
+fn annotation_buttons(ui: &mut Ui, actions: [(&str, bool); 2]) -> [bool; 2] {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.;
+        let size = Vec2::new((ui.available_width() - 12.) * 0.5, 36.);
+        actions.map(|(label, enabled)| {
+            ui.add_enabled(enabled, egui::Button::new(label).min_size(size)).clicked()
+        })
+    }).inner
 }
 
 impl Workbench {
@@ -816,15 +844,16 @@ impl Workbench {
             }
             return true;
         }
+        let mods = if self.tool == Tool::Select {
+            response.selection_modifiers
+        } else {
+            Modifiers::NONE
+        };
+        let edit_click = response.selection_position.filter(|_| self.tool == Tool::Select && !mods.any());
         match &response.leader_action {
             Some(LeaderAction::SelectDimension(i))
                 if matches!(self.tool, Tool::Select | Tool::Move) =>
             {
-                let mods = if self.tool == Tool::Select {
-                    ctx.input(|i| i.modifiers)
-                } else {
-                    Modifiers::NONE
-                };
                 let previous = self.annotations.last_dimension_click.take();
                 let selected = self.annotations.selected_dimensions == [*i];
                 let rows =
@@ -836,10 +865,8 @@ impl Workbench {
                 self.group_click = None;
                 self.array_seed = None;
                 self.error = None;
-                if self.tool == Tool::Select
-                    && !mods.any()
-                    && let (Some(p), t) = ctx.input(|i| (i.pointer.interact_pos(), i.time))
-                {
+                if let Some(p) = edit_click {
+                    let t = ctx.input(|i| i.time);
                     let double = selected
                         && previous.is_some_and(|(index, point, time)| {
                             *i == index
@@ -900,11 +927,6 @@ impl Workbench {
                 let index = *index;
                 let selected = self.annotations.selected_labels == [index];
                 let previous = self.annotations.last_label_click.take();
-                let mods = if self.tool == Tool::Select {
-                    ctx.input(|i| i.modifiers)
-                } else {
-                    Modifiers::NONE
-                };
                 let labels = self.combine_labels(&[index], mods);
                 if !mods.ctrl && !mods.shift {
                     self.select([], Modifiers::NONE);
@@ -913,12 +935,10 @@ impl Workbench {
                 self.array_seed = None;
                 self.annotations.selected_labels = labels;
                 self.error = None;
-                let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
+                let Some(point) = edit_click else {
                     return true;
                 };
-                if self.tool != Tool::Select || ctx.input(|i| i.modifiers.any()) {
-                    return true;
-                }
+                let time = ctx.input(|i| i.time);
                 let (delay, dist) = ctx.options(|o| {
                     (
                         o.input_options.max_double_click_delay,
@@ -1012,7 +1032,7 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn click_plane_frame(&mut self, ctx: &Context, id: u64) {
+    pub(super) fn click_plane_frame(&mut self, ctx: &Context, id: u64, point: Option<egui::Pos2>) {
         if self.busy {
             return;
         }
@@ -1023,9 +1043,8 @@ impl Workbench {
             ));
             return;
         }
-        let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
-            return;
-        };
+        let Some(point) = point else { return };
+        let time = ctx.input(|i| i.time);
         let pane = self.viewport.slot();
         let double = self.annotations.selected_plane == Some(id)
             && self
@@ -1198,33 +1217,49 @@ impl Workbench {
         if !self.is_native() {
             return;
         }
-        ui.horizontal(|ui| {
+        let title = self.t("Color and spacing…", "颜色与线距…");
+        let mut inline = None;
+        annotation_field(ui, self.chinese, self.t("Color", "颜色"), |ui| {
+            // The swatch already reserves space after its last digit.
+            ui.spacing_mut().item_spacing.x = 0.;
             let mut rgb = style.color.unwrap_or_else(|| self.default_cut_color());
             if chrome::color_edit(
-                ui,
-                &mut rgb,
-                None,
-                self.t("Section fill color", "剖切填充颜色"),
-                self.chinese,
-            )
-            .changed()
-                && Some(rgb) != style.color
-            {
-                self.edit(
-                    ui.ctx(),
-                    CutStyle {
-                        color: Some(rgb),
-                        ..style
+                ui, &mut rgb, None, self.t("Section fill color", "剖切填充颜色"), self.chinese,
+            ).changed() && Some(rgb) != style.color {
+                self.edit(ui.ctx(), CutStyle { color: Some(rgb), ..style }.command(id));
+            }
+            // Keep the code and the spacing control together when both fit.
+            let label = self.t("Spacing…", "线距…");
+            let text = ui.painter().layout_no_wrap(
+                label.into(), egui::TextStyle::Button.resolve(ui.style()), chrome::colors(ui).ink,
+            );
+            if text.size().x + 4. <= ui.available_width() {
+                ui.spacing_mut().button_padding.x = 2.;
+                inline = Some(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::Button::new(text).frame_when_inactive(false))
+                        .on_hover_text(title)
+                }).inner);
+            }
+        });
+        let more = inline.unwrap_or_else(|| {
+            ui.add_sized([ui.available_width(), 32.], egui::Button::new(title).frame_when_inactive(false))
+        });
+        if more.clicked() {
+            self.edit_cut_style(id);
+        }
+    }
+
+    fn cut_pattern(&self, ui: &mut Ui, id: &str, pattern: &mut &str) {
+        annotation_field(ui, self.chinese, self.t("Fill", "填充"), |ui| {
+            chrome::combo_box(id)
+                .width(ui.available_width())
+                .truncate()
+                .selected_text(self.fill_name(pattern))
+                .show_ui(ui, |ui| {
+                    for option in ["hatch", "cross", "solid", "layers", "none"] {
+                        chrome::combo_option(ui, pattern, option, self.fill_name(option));
                     }
-                    .command(id),
-                );
-            }
-            if ui
-                .button(self.t("Color and spacing…", "颜色与线距…"))
-                .clicked()
-            {
-                self.edit_cut_style(id);
-            }
+                });
         });
     }
 
@@ -2601,7 +2636,9 @@ impl Workbench {
     }
 
     pub(super) fn annotations_panel(&mut self, ui: &mut Ui) {
-        self.panel_heading(ui, self.t("Section & Annotations", "剖面与标注"));
+        ui.spacing_mut().item_spacing.y = 0.;
+        let (en, zh) = Panel::Annotations.label();
+        self.panel_heading(ui, self.t(en, zh));
         let scoped = self.is_native() && !self.edit_path.is_empty();
         if scoped {
             ui.label(self.t(
@@ -2610,23 +2647,28 @@ impl Workbench {
             ));
         }
         ui.add_enabled_ui(self.session.is_some() && !self.busy && !scoped, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::splat(8.);
-                ui.spacing_mut().interact_size.y = 34.;
-                for (tool, label) in [
-                    (AnnotationTool::Section, self.t("Section Plane", "剖面")),
-                    (AnnotationTool::Dimension, self.t("Dimension", "尺寸")),
-                    (AnnotationTool::Text, self.t("Leader Text", "文字标注")),
-                ] {
-                    if ui.add(egui::Button::new(label).frame_when_inactive(false)).clicked() {
-                        self.start_annotation(tool, ui.ctx());
-                    }
-                }
-                if ui.button(self.t("New Section Box", "新建剖切盒")).clicked() {
-                    self.add_section_box(ui.ctx());
-                }
-            });
-            ui.add_space(16.0);
+            let [plane, new_box] = annotation_buttons(ui, [
+                (self.t("Section Plane", "剖面"), true),
+                (self.t("New Section Box", "新建剖切盒"), true),
+            ]);
+            if plane {
+                self.start_annotation(AnnotationTool::Section, ui.ctx());
+            }
+            if new_box {
+                self.add_section_box(ui.ctx());
+            }
+            ui.add_space(6.);
+            let [dimension, text] = annotation_buttons(ui, [
+                (self.t("Dimension", "尺寸"), true),
+                (self.t("Leader Text", "文字标注"), true),
+            ]);
+            if dimension {
+                self.start_annotation(AnnotationTool::Dimension, ui.ctx());
+            }
+            if text {
+                self.start_annotation(AnnotationTool::Text, ui.ctx());
+            }
+            ui.add_space(12.0);
             if self.is_native() {
                 let mut changes = serde_json::Map::new();
                 self.section_fill_controls(ui, &mut changes);
@@ -2634,12 +2676,15 @@ impl Workbench {
                     self.edit(ui.ctx(), json!({"op":"modeling_aids","aids":changes}));
                 }
             }
+            if !self.annotations.snapshot.sections.is_empty() {
+                ui.add_space(12.);
+            }
             for section in self.annotations.snapshot.sections.clone() {
                 let selected = self.annotations.section == Some(section.uid);
                 let enabled = !self.is_native() || section.editable;
                 let sense = if enabled { Sense::click() } else { Sense::hover() };
                 let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), sense);
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.), sense);
                 if selected {
                     chrome::accent(ui.painter(), rect);
                 }
@@ -2648,11 +2693,9 @@ impl Workbench {
                 } else {
                     &section.name
                 };
-                ui.painter().text(
-                    rect.left_center() + Vec2::new(10.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    text,
-                    egui::FontId::proportional(14.0),
+                super::inspector::row_label(
+                    ui, rect, text, 12.,
+                    egui::FontId::proportional(15.),
                     if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
                 );
                 response.widget_info(|| {
@@ -2671,6 +2714,7 @@ impl Workbench {
                         ));
                         continue;
                     }
+                    let response = response.on_hover_text(text);
                     self.section_menu(&response, Some(section.uid));
                     if response.clicked() {
                         self.select_section_plane(section.uid);
@@ -2689,9 +2733,16 @@ impl Workbench {
                 .find(|section| Some(section.uid) == self.annotations.section)
                 .cloned()
             {
-                self.section_properties(ui, &section);
+                ui.add_space(8.);
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(12., 6.);
+                    self.section_properties(ui, &section);
+                });
             }
-            self.section_box_panel(ui);
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(12., 6.);
+                self.section_box_panel(ui);
+            });
             ui.add_space(12.0);
             ui.separator();
             self.annotation_style(ui);
@@ -2705,7 +2756,7 @@ impl Workbench {
             return;
         }
         ui.add_space(12.0);
-        ui.label(RichText::new(self.t("Section Boxes", "剖切盒")).strong());
+        ui.label(RichText::new(self.t("Section Boxes", "剖切盒")).font(chrome::medium(17.)));
         for section in &boxes {
             let id = section.geometry.uid;
             let selected = self.annotations.section_box == Some(id);
@@ -2729,7 +2780,7 @@ impl Workbench {
         let id = section.geometry.uid;
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
-            field_row(ui, self.t("Name", "名称"), |ui| {
+            annotation_field(ui, self.chinese, self.t("Name", "名称"), |ui| {
                 let source = (
                     "box-name",
                     self.session.as_deref(),
@@ -2774,18 +2825,14 @@ impl Workbench {
             }
         }
         let mut pattern = section.fill_pattern.as_str();
-        chrome::combo_box("section-box-fill").selected_text(self.fill_name(pattern)).show_ui(ui, |ui| {
-            for option in ["hatch", "cross", "solid", "layers", "none"] {
-                chrome::combo_option(ui, &mut pattern, option, self.fill_name(option));
-            }
-        });
+        self.cut_pattern(ui, "section-box-fill", &mut pattern);
         if pattern != section.fill_pattern {
             self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"pattern":pattern}));
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.cut_style_fields(ui, id, section.style);
         for (face, side) in ["X−", "X+", "Y−", "Y+", "Z−", "Z+"].into_iter().enumerate() {
-            field_row(ui, side, |ui| {
+            annotation_field(ui, self.chinese, side, |ui| {
                 if let Some(g) = self.annotations.grip.as_ref()
                     && g.drag.initial.uid == id && g.drag.face == face
                 {
@@ -2797,7 +2844,9 @@ impl Workbench {
                 }
             });
         }
-        if ui.button(self.t("Delete Section Box", "删除剖切盒")).clicked() {
+        ui.add_space(6.);
+        let delete = egui::Button::new(self.t("Delete Section Box", "删除剖切盒"));
+        if ui.add_sized([ui.available_width(), 36.], delete).clicked() {
             self.remove_section(ui.ctx(),id,&section.name,true);
         }
     }
@@ -2892,7 +2941,7 @@ impl Workbench {
                 "section-layer", &self.session, self.modeling.revision(), section.uid,
             ));
             ui.push_id(target, |ui| {
-                field_row(ui, self.t("Layer", "图层"), |ui| {
+                annotation_field(ui, self.chinese, self.t("Layer", "图层"), |ui| {
                     let action = super::Action::AssignLayer;
                     let button = ui.add_enabled(
                         section.editable,
@@ -2915,7 +2964,7 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && section.editable {
-            field_row(ui, self.t("Offset", "沿法线偏移"), |ui| {
+            annotation_field(ui, self.chinese, self.t("Offset", "沿法线偏移"), |ui| {
                 if let Some(text) = committed_field(
                     ui,
                     ("normal-offset", &self.session, self.modeling.revision(), section.uid),
@@ -2936,48 +2985,34 @@ impl Workbench {
         }
         let mut enabled = section.active;
         let mut frame = section.frame;
-        ui.add_space(7.0);
         ui.add_enabled_ui(section.editable, |ui| {
-            if ui
-                .checkbox(&mut enabled, self.t("Enabled", "已启用"))
-                .changed()
-            {
-                self.edit(
-                    ui.ctx(),
-                    json!({"op":"section_enable", "id":section.uid, "enabled":enabled}),
-                );
-            }
-            if ui
-                .checkbox(&mut frame, self.t("Show plane", "显示剖面框"))
-                .changed()
-            {
-                self.edit(
-                    ui.ctx(),
-                    json!({"op":"section_frame", "id":section.uid, "shown":frame}),
-                );
-            }
-            ui.horizontal(|ui| {
-                if ui.button(self.t("Reverse", "反向")).clicked() {
-                    self.edit(ui.ctx(), json!({"op":"section_reverse", "id":section.uid}));
+            ui.columns(2, |cols| {
+                if cols[0].checkbox(&mut enabled, self.t("Enabled", "已启用")).changed() {
+                    self.edit(
+                        cols[0].ctx(),
+                        json!({"op":"section_enable", "id":section.uid, "enabled":enabled}),
+                    );
                 }
-                if ui
-                    .add_enabled(
-                        !self.viewport.locked,
-                        egui::Button::new(self.t("Align View", "对齐视图")),
-                    )
-                    .clicked()
-                {
-                    self.align_to_section(section);
+                if cols[1].checkbox(&mut frame, self.t("Show plane", "显示剖面框")).changed() {
+                    self.edit(
+                        cols[1].ctx(),
+                        json!({"op":"section_frame", "id":section.uid, "shown":frame}),
+                    );
                 }
             });
+            let [reverse, align] = annotation_buttons(ui, [
+                (self.t("Reverse", "反向"), true),
+                (self.t("Align View", "对齐视图"), !self.viewport.locked),
+            ]);
+            if reverse {
+                self.edit(ui.ctx(), json!({"op":"section_reverse", "id":section.uid}));
+            }
+            if align {
+                self.align_to_section(section);
+            }
+            ui.add_space(4.);
             let mut pattern = section.fill_pattern.as_str();
-            chrome::combo_box("section-fill")
-                .selected_text(self.fill_name(pattern))
-                .show_ui(ui, |ui| {
-                    for option in ["hatch", "cross", "solid", "layers", "none"] {
-                        chrome::combo_option(ui, &mut pattern, option, self.fill_name(option));
-                    }
-                });
+            self.cut_pattern(ui, "section-fill", &mut pattern);
             if pattern != section.fill_pattern {
                 self.edit(
                     ui.ctx(),
@@ -2986,14 +3021,17 @@ impl Workbench {
             }
             #[cfg(not(target_arch = "wasm32"))]
             self.cut_style_fields(ui, section.uid, section.style);
-            ui.horizontal(|ui| {
-                if ui.button(self.t("Rename", "重命名")).clicked() {
-                    self.rename_section(section);
-                }
-                if ui.button(self.t("Delete", "删除")).clicked() {
-                    self.remove_section(ui.ctx(), section.uid, &section.name, false);
-                }
-            });
+            ui.add_space(8.);
+            let [rename, remove] = annotation_buttons(ui, [
+                (self.t("Rename", "重命名"), true),
+                (self.t("Delete", "删除"), true),
+            ]);
+            if rename {
+                self.rename_section(section);
+            }
+            if remove {
+                self.remove_section(ui.ctx(), section.uid, &section.name, false);
+            }
         });
     }
 
@@ -3009,22 +3047,24 @@ impl Workbench {
 
     fn annotation_style(&mut self, ui: &mut Ui) {
         ui.add_space(8.0);
-        ui.label(RichText::new(self.t("Dimension Style", "尺寸样式")).strong());
+        ui.label(RichText::new(self.t("Dimension Style", "尺寸样式")).font(chrome::medium(17.)));
+        ui.add_space(8.);
+        let gap = if ui.ctx().content_rect().height() < 780. { 2. } else { 6. };
         let style = self.annotations.snapshot.style.clone();
         let mut length = style.length.as_str();
         let mut precision = style.precision;
         let mut ends = style.ends.as_str();
         let mut show_unit = style.show_unit;
         let mut color = style.color;
-        egui::Grid::new("dimension-style")
-            .num_columns(2)
-            .spacing([12.0, 5.0])
-            .show(ui, |ui| {
-                ui.label(self.t("Unit", "单位"));
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = gap;
+            annotation_field(ui, self.chinese, self.t("Unit", "单位"), |ui| {
                 let _length = chrome::combo_box("dimension-length")
+                    .width(ui.available_width())
                     .truncate()
                     .selected_text(self.dimension_unit(length))
                     .show_ui(ui, |ui| {
+                        ui.set_min_width(if self.chinese { 176. } else { 260. });
                         for option in &style.units {
                             let _choice = chrome::combo_option(
                                 ui,
@@ -3047,8 +3087,8 @@ impl Workbench {
                         _length.response.rect.center(),
                     )
                 });
-                ui.end_row();
-                ui.label(self.t("Precision", "精度"));
+            });
+            annotation_field(ui, self.chinese, self.t("Precision", "精度"), |ui| {
                 let fractional = length.ends_with("-frac");
                 let label = |digits: u8| {
                     if fractional {
@@ -3058,37 +3098,41 @@ impl Workbench {
                     }
                 };
                 chrome::combo_box("dimension-precision")
+                    .width(ui.available_width())
                     .selected_text(label(precision))
                     .show_ui(ui, |ui| {
                         for value in 0..=if fractional { 4 } else { 6 } {
                             chrome::combo_option(ui, &mut precision, value, label(value));
                         }
                     });
-                ui.end_row();
-                ui.label(self.t("Ends", "端点"));
+            });
+            annotation_field(ui, self.chinese, self.t("Ends", "端点"), |ui| {
                 chrome::combo_box("dimension-ends")
+                    .width(ui.available_width())
                     .selected_text(self.end_name(ends))
                     .show_ui(ui, |ui| {
+                        ui.set_min_width(152.);
                         for value in ["arrow", "tick", "none"] {
                             chrome::combo_option(ui, &mut ends, value, self.end_name(value));
                         }
                     });
-                ui.end_row();
-                let _suffix = ui
-                    .add_enabled(
-                        !length.starts_with("ft-in"),
-                        egui::Checkbox::new(&mut show_unit, self.t("Show unit", "显示单位")),
-                    )
-                    .on_disabled_hover_text(self.t(
-                        "Combined feet and inches always keep both marks.",
-                        "英尺与英寸合用时始终保留两种符号。",
-                    ));
-                #[cfg(feature = "qa-benchmark")]
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(egui::Id::new("qa-dim-suffix"), _suffix.rect.center())
-                });
-                ui.end_row();
             });
+            ui.spacing_mut().interact_size.y = 32.;
+            let _suffix = ui
+                .add_enabled(
+                    !length.starts_with("ft-in"),
+                    egui::Checkbox::new(&mut show_unit, self.t("Show unit", "显示单位")),
+                )
+                .on_disabled_hover_text(self.t(
+                    "Combined feet and inches always keep both marks.",
+                    "英尺与英寸合用时始终保留两种符号。",
+                ));
+            #[cfg(feature = "qa-benchmark")]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::new("qa-dim-suffix"), _suffix.rect.center())
+            });
+        });
+        ui.add_space(gap + 4.);
         let mut update = json!({"op":"annotation_style"});
         if length != style.length {
             update["length"] = length.into();
@@ -3104,7 +3148,8 @@ impl Workbench {
         }
         let mut error = None;
         ui.add_enabled_ui(!self.busy, |ui| {
-            field_row(ui, self.t("Text size", "文字大小"), |ui| {
+            ui.spacing_mut().item_spacing.y = gap;
+            annotation_field(ui, self.chinese, self.t("Text size", "文字大小"), |ui| {
                 if let Some(text) =
                     committed_field(ui, "dimension-size", style.font_size.to_string(), "", "pt")
                 {
@@ -3120,7 +3165,7 @@ impl Workbench {
                     }
                 }
             });
-            field_row(ui, self.t("Dimension color", "标注颜色"), |ui| {
+            annotation_field(ui, self.chinese, self.t("Dimension color", "标注颜色"), |ui| {
                 if chrome::color_edit(
                     ui,
                     &mut color,
@@ -3133,7 +3178,7 @@ impl Workbench {
                     update["color"] = json!(color);
                 }
             });
-            field_row(ui, self.t("Baseline spacing", "基线行距"), |ui| {
+            annotation_field(ui, self.chinese, self.t("Baseline spacing", "基线行距"), |ui| {
                 if let Some(text) = committed_field(
                     ui,
                     "dimension-baseline",
@@ -3189,8 +3234,11 @@ impl Workbench {
         if snapshot.dimensions.is_empty() && snapshot.labels.is_empty() {
             return;
         }
-        ui.add_space(10.0);
+        ui.add_space(14.);
         ui.separator();
+        ui.add_space(10.);
+        ui.spacing_mut().item_spacing = Vec2::new(10., 6.);
+        ui.spacing_mut().interact_size.y = 34.;
         let mut change = None;
         let dimensions = snapshot.dimensions.iter().map(|d| {
             (
@@ -3215,13 +3263,14 @@ impl Workbench {
         for (kind, id, summary, text, measured, editable) in dimensions.chain(labels) {
             ui.push_id(id, |ui| {
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - 128.).max(24.);
+                    let width = (ui.available_width() - 130.).max(24.);
                     ui.add_sized(
-                        [width, 22.],
+                        [width, 34.],
                         egui::Label::new(RichText::new(summary).color(chrome::colors(ui).ink)).truncate(),
                     );
                     if ui
-                        .add_enabled(editable, egui::Button::new(self.t("Edit", "编辑")))
+                        .add_enabled(editable, egui::Button::new(self.t("Edit", "编辑"))
+                            .min_size(Vec2::new(50., 34.)).frame_when_inactive(false))
                         .clicked()
                     {
                         change = Some((
@@ -3239,7 +3288,8 @@ impl Workbench {
                     if ui
                         .add_enabled(
                             editable,
-                            egui::Button::new(RichText::new(self.t("Delete", "删除")).color(chrome::colors(ui).muted)),
+                            egui::Button::new(RichText::new(self.t("Delete", "删除")).color(chrome::colors(ui).muted))
+                                .min_size(Vec2::new(60., 34.)).frame_when_inactive(false),
                         )
                         .clicked()
                     {

@@ -967,7 +967,8 @@ impl Workbench {
             // Keep the category list independent of the page scroll position, including
             // on short windows, with Save and Cancel always outside both scroll areas.
             let (_, mut body) = ui.allocate_space(Vec2::new(width, height));
-            let columns = width >= 570.0;
+            // Keep the longest English caption and all three theme icons on one row.
+            let columns = width >= 700.0;
             let label = |page| match page {
                 #[cfg(not(target_arch = "wasm32"))]
                 PreferencePage::Figure => self.t("Scale figure","比例人物"),
@@ -980,7 +981,7 @@ impl Workbench {
             let tabs = |ui: &mut Ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
                 ui.spacing_mut().interact_size.y = 41.0;
-                // No shortcut column here. Keep all of “Save and history” in 164 px.
+                // No shortcut column here.
                 ui.spacing_mut().icon_spacing = 0.0;
                 for tab in [
                     PreferencePage::General,
@@ -1013,6 +1014,8 @@ impl Workbench {
                         }
                     }
                 }
+                // These open separate dialogs rather than switching the page.
+                ui.add_space(14.0);
                 for (label, action) in [
                     (self.t("Units", "单位"), Action::DocumentUnits),
                     (self.t("Shortcuts", "快捷键"), Action::Shortcuts),
@@ -1030,20 +1033,15 @@ impl Workbench {
             };
             let mut categories = body;
             if columns {
-                let (list, gap) = if width >= 680.0 {
-                    (176.0, 46.0)
-                } else {
-                    (164.0, 33.0)
-                };
-                categories.set_width(list);
-                body.min.x = categories.right() + gap;
+                categories.set_width(176.0);
+                body.min.x = categories.right() + 36.0;
                 let mut column = ui.new_child(egui::UiBuilder::new().max_rect(categories));
                 egui::ScrollArea::vertical()
                     .id_salt("preference-categories")
                     .auto_shrink([false, false])
                     .show(&mut column, tabs);
             } else {
-                categories.set_height(34.0);
+                categories.set_height(38.0);
                 body.min.y = categories.bottom() + 10.0;
                 let mut picker = ui.new_child(egui::UiBuilder::new().max_rect(categories));
                 chrome::combo_box("compact-preference-category")
@@ -1059,6 +1057,10 @@ impl Workbench {
                 .min_scrolled_height(1.0)
                 .show(&mut panel, |ui| {
                     ui.set_min_width(ui.available_width());
+                    // Only General already has a full-height action in its heading row.
+                    if page != PreferencePage::General {
+                        ui.add_space(8.0);
+                    }
                     match page {
                         #[cfg(not(target_arch = "wasm32"))]
                         PreferencePage::Figure => self.imports.figure.show(ui, self.chinese),
@@ -1108,7 +1110,7 @@ impl Workbench {
             chrome::dialog_footer(ui, |ui| {
                 let button = ui.add_enabled(
                     !self.busy,
-                    chrome::dialog_primary(self.t("Save", "保存")).min_size(Vec2::new(100.0, 40.0)),
+                    chrome::dialog_primary(self.t("Save", "保存")),
                 );
                 #[cfg(feature = "qa-benchmark")]
                 ctx.data_mut(|d| {
@@ -1397,6 +1399,69 @@ fn extension(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn preference_spacing_keeps_bilingual_controls_aligned() {
+        use egui::{FullOutput, Pos2, RawInput, Rect, Shape};
+
+        for chinese in [false, true] {
+            let ctx = Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+            app.native = Some(Default::default());
+            app.chinese = chinese;
+            app.imports.navigation.interface_theme = chrome::InterfaceTheme::Light;
+            app.imports.navigation.window_temperature_kelvin = chrome::NEUTRAL_TEMPERATURE;
+            app.imports.navigation.sidebar_labels = true;
+            app.open_import_preferences(&ctx);
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+            let mut time = 0.;
+            for page in [PreferencePage::General, PreferencePage::GroupEdit, PreferencePage::Save] {
+                app.imports.page = page;
+                let mut frame = FullOutput::default();
+                for _ in 0..3 {
+                    time += 0.2;
+                    let raw = RawInput { time: Some(time), screen_rect: Some(screen), ..Default::default() };
+                    frame = ctx.run(raw, |ctx| app.import_dialogs(ctx));
+                }
+                let locate = |en: &str, zh: &str| {
+                    let label = if chinese { zh } else { en };
+                    let item = frame.shapes.iter().find(|s| {
+                        matches!(&s.shape, Shape::Text(t) if t.galley.text() == label)
+                    }).unwrap_or_else(|| panic!("missing {label}"));
+                    let bounds = item.shape.visual_bounding_rect();
+                    assert!(item.clip_rect.intersect(screen).expand(1.).contains_rect(bounds),
+                        "{label} clipped at {bounds:?} by {:?}", item.clip_rect);
+                    bounds
+                };
+                let save = locate("Save", "保存");
+                let cancel = locate("Cancel", "取消");
+                assert!(cancel.right() < save.left());
+                if page == PreferencePage::General {
+                    let light = locate("Light", "浅色");
+                    let marker = chrome::context_colors(&ctx).marker;
+                    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r)
+                        if r.fill == marker && r.rect.x_range().contains(light.center().x)
+                            && r.rect.bottom() < light.top() && r.rect.width() > light.width())));
+                    let caption = locate("Window temperature", "窗口色温");
+                    let value = locate("6000 K", "6000 K");
+                    assert!((caption.center().y - value.center().y).abs() < 3.);
+                    locate("Show toolbar labels", "显示工具栏文字");
+                    assert!(locate("Reverse scroll zoom", "反转滚轮缩放方向").bottom() < save.top());
+                } else if page == PreferencePage::GroupEdit {
+                    let caption = locate("Outside the open group", "组外几何");
+                    let field = locate("Fade", "淡化");
+                    assert!(caption.right() + 8. <= field.left());
+                    assert!((caption.center().y - field.center().y).abs() < 3.);
+                } else {
+                    let interval = locate("Save interval", "保存间隔");
+                    let undo = locate("Undo steps", "撤销步数");
+                    assert!((interval.left() - undo.left()).abs() <= 1.);
+                }
+            }
+        }
+    }
 
     fn file(name: &str, len: usize) -> PickedFile {
         PickedFile {

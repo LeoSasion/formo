@@ -562,7 +562,7 @@ impl Workbench {
         let mut export = None;
         let mut error = None;
         ui.push_id((&layer.name, "layer-drafting"), |ui| {
-            ui.add_space(22.0);
+            ui.add_space(22.);
             let title = RichText::new(self.t("Layer drafting", "图层表达")).font(chrome::medium(19.));
             if !native {
                 ui.label(title.clone());
@@ -570,34 +570,54 @@ impl Workbench {
             }
             #[cfg(not(target_arch = "wasm32"))]
             if native {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.y = 8.;
+                let compact = ui.available_width() < 300.;
+                ui.horizontal(|ui| {
                     ui.label(title);
-                    ui.add_space(10.);
-                    let editor = ui.add_enabled(!self.busy && layer.visible && !layer.locked,
-                        egui::Button::new(self.t("Edit line type…", "编辑线型…")).frame_when_inactive(false));
-                    #[cfg(feature = "qa-benchmark")]
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-edit-lin"),editor.rect.center()));
-                    edit_line = editor.clicked();
-                    ui.add_space(8.);
-                    let mut visible = self.viewport.modeling_aids().model_linetypes;
-                    let toggle = ui.add_enabled(!self.busy,
-                        egui::Checkbox::new(&mut visible, self.t("Line types in model", "模型中的线型")));
-                    #[cfg(feature = "qa-benchmark")]
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-model-linetypes"), toggle.rect.center()));
-                    if toggle.changed() { display_lines = Some(visible); }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut visible = self.viewport.modeling_aids().model_linetypes;
+                        let line_types = self.t("Line types in model", "模型中的线型");
+                        let label = if compact && !self.chinese { "Model line types" } else { line_types };
+                        let toggle = ui.add_enabled(!self.busy, egui::Checkbox::new(&mut visible, label))
+                            .on_hover_text(line_types);
+                        #[cfg(feature = "qa-benchmark")]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-model-linetypes"), toggle.rect.center()));
+                        if toggle.changed() { display_lines = Some(visible); }
+                    });
                 });
-                ui.add_space(10.);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6., 8.);
-                    ui.spacing_mut().interact_size.y = 30.;
-                    for (kind, open, save) in [
-                        ("lin", self.t("Import LIN…", "导入 LIN…"), self.t("Export LIN…", "导出 LIN…")),
-                        ("pat", self.t("Import PAT…", "导入 PAT…"), self.t("Export PAT…", "导出 PAT…")),
-                    ] {
+                // Keep both actions next to their format, even on a compact English panel.
+                let action_height = 30.;
+                let action_width = (ui.available_width() * 0.25).max(68.);
+                for (kind, format, open, save) in [
+                    ("lin", "LIN", self.t("Import LIN…", "导入 LIN…"), self.t("Export LIN…", "导出 LIN…")),
+                    ("pat", "PAT", self.t("Import PAT…", "导入 PAT…"), self.t("Export PAT…", "导出 PAT…")),
+                ] {
+                    ui.add_space(8.);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        ui.spacing_mut().interact_size.y = action_height;
+                        let label_width = ui.available_width() - 2. * (action_width + 4.);
+                        ui.allocate_ui_with_layout(Vec2::new(label_width, action_height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(label_width);
+                            ui.label(RichText::new(format).font(chrome::medium(14.)));
+                            if kind == "lin" {
+                                let full = self.t("Edit line type…", "编辑线型…");
+                                let label = if compact && !self.chinese { "Edit…" } else { full };
+                                let editor = ui.add_enabled(!self.busy && layer.visible && !layer.locked,
+                                    egui::Button::new(label).frame_when_inactive(false)).on_hover_text(full);
+                                #[cfg(feature = "qa-benchmark")]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-edit-lin"),editor.rect.center()));
+                                edit_line = editor.clicked();
+                            }
+                        });
+                        let button = |ui: &mut Ui, label, hint: &str, enabled| {
+                            let response = ui.add_enabled(enabled, egui::Button::new(label)
+                                .frame_when_inactive(false).min_size(Vec2::new(action_width, action_height)));
+                            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), hint));
+                            response.on_hover_text(hint).on_disabled_hover_text(hint)
+                        };
                         let available = kind == "pat" || !self.drafting.library.lines.is_empty();
-                        let load = ui.add_enabled(!self.busy, egui::Button::new(open).frame_when_inactive(false));
-                        let write = ui.add_enabled(!self.busy && available, egui::Button::new(save).frame_when_inactive(false));
+                        let load = button(ui, self.t("Import…", "导入…"), open, !self.busy);
+                        let write = button(ui, self.t("Export…", "导出…"), save, !self.busy && available);
                         #[cfg(feature = "qa-benchmark")]
                         ui.ctx().data_mut(|d| {
                             for (action, button) in [("import", &load), ("export", &write)] {
@@ -606,8 +626,8 @@ impl Workbench {
                         });
                         if load.clicked() { import = Some(kind); }
                         if write.clicked() { export = Some(kind); }
-                    }
-                });
+                    });
+                }
                 if let Some(summary) = self.drafting.imported.as_ref().filter(|s|s.kind=="lin") {
                     let count=summary.count;
                     let skipped=summary.skipped.len();
@@ -622,17 +642,18 @@ impl Workbench {
                     }
                 }
             }
-            ui.add_space(11.0);
+            ui.add_space(11.);
             if !native {
                 ui.label(RichText::new(self.t("Line type and width", "线型与线宽")).strong());
             }
             ui.add_enabled_ui(!self.busy && (!native || layer.visible && !layer.locked), |ui| {
                 let line_picker = |ui: &mut Ui, width: f32| {
+                    let name = current_line.map_or(drafting.linetype.as_str(), |line| line.label(self.chinese));
                     let picker = chrome::combo_box("line-type");
                     let picker = if native { picker.height(chrome::menu_list_height(380.)) } else { picker };
                     let picker = picker.width(width)
                         .truncate()
-                        .selected_text(current_line.map_or(drafting.linetype.as_str(), |line| line.label(self.chinese)))
+                        .selected_text(name)
                         .show_ui(ui, |ui| {
                             for line in lines {
                                 let clicked = chrome::combo_option(ui, &mut line_key, line.key.as_str(), line.label(self.chinese));
@@ -653,24 +674,21 @@ impl Workbench {
                                         edit_line = true;
                                         ui.close();
                                     }
-                                    clicked.on_hover_text(self.t("Right-click to edit or delete this line type",
-                                        "右键编辑或删除该线型"));
+                                    clicked.on_hover_text(line.label(self.chinese))
+                                        .on_hover_text(self.t("Right-click to edit or delete this line type",
+                                            "右键编辑或删除该线型"));
                                 }
                             }
                         });
                     #[cfg(feature = "qa-benchmark")]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-line-type"), picker.response.rect.center()));
-                    #[cfg(not(feature = "qa-benchmark"))]
-                    let _ = picker;
+                    if native && drafting.linetype.starts_with("lin:") {
+                        picker.response.on_hover_text(name).on_disabled_hover_text(name);
+                    }
                 };
                 if native {
-                    let label = self.t("Line type color", "线型颜色");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().interact_size.y = 33.;
-                        ui.label(self.t("Line type", "线型"));
-                        ui.add_space(8.);
-                        line_picker(ui, (ui.available_size_before_wrap().x - 162.).max(100.));
-                        ui.add_space(6.);
+                    let mut color_controls = |ui: &mut Ui| {
+                        let label = self.t("Line type color", "线型颜色");
                         let [r,g,b,_] = layer.rgba.unwrap_or([0,0,0,255]);
                         let automatic = if self.viewport.modeling_aids().color_by_layer {
                             [r,g,b]
@@ -680,7 +698,12 @@ impl Workbench {
                         };
                         let mut rgb = line_color.map(|v| v.map(|x| (x*255.).round_ties_even() as u8))
                             .unwrap_or(automatic);
-                        if chrome::color_edit(ui, &mut rgb, None, label, self.chinese).changed() {
+                        // The same swatch moves to a second row on narrow panels.
+                        let id = ("line-color", &self.session, self.modeling.revision(), &layer.name, &drafting.linetype);
+                        let swatch = ui.scope_builder(egui::UiBuilder::new().id(id), |ui| {
+                            chrome::color_edit(ui, &mut rgb, None, label, self.chinese)
+                        });
+                        if swatch.inner.changed() {
                             line_color = Some(rgb.map(|c| f64::from(c)/255.));
                         }
                         ui.add_space(6.);
@@ -691,8 +714,30 @@ impl Workbench {
                         #[cfg(feature = "qa-benchmark")]
                         ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("qa-line-auto"),reset.rect.center()));
                         if reset.clicked() { line_color = None; }
-                    });
-                    ui.add_space(5.0);
+                    };
+                    let width = ui.available_width();
+                    let kind = self.t("Line type", "线型");
+                    if width < 300. {
+                        field_row(ui, kind, |ui| line_picker(ui, ui.available_width()));
+                        field_row(ui, self.t("Line color", "线色"), color_controls);
+                    } else {
+                        // Set the row height before egui centers its first label.
+                        ui.spacing_mut().interact_size.y = 33.;
+                        ui.horizontal(|ui| {
+                            let short = !self.chinese && width < 340.;
+                            ui.label(if short { "Line" } else { kind }).on_hover_text(kind);
+                            ui.add_space(8.);
+                            // ComboBox::width is a minimum. Limit its layout too, so a long
+                            // LIN name cannot push the swatch and Auto out of the panel.
+                            let width = (ui.available_width() - 162.).max(100.);
+                            ui.allocate_ui(Vec2::new(width, ui.spacing().interact_size.y), |ui| {
+                                line_picker(ui, width);
+                            });
+                            ui.add_space(6.);
+                            color_controls(ui);
+                        });
+                    }
+                    ui.add_space(14.);
                     return;
                 }
                 field_row(ui, self.t("Line type", "线型"), |ui| {
@@ -1521,17 +1566,18 @@ fn committed_input(
     }
     let suffix_width = ui
         .painter()
-        .layout_no_wrap(suffix.into(), egui::FontId::proportional(13.0), chrome::colors(ui).muted)
+        .layout_no_wrap(suffix.into(), egui::TextStyle::Body.resolve(ui.style()), chrome::colors(ui).muted)
         .size()
         .x;
     let input = ui.add_sized(
         [
-            (ui.available_width() - suffix_width - 6.0).max(24.0),
+            (ui.available_width() - suffix_width - ui.spacing().item_spacing.x).max(24.0),
             ui.spacing().interact_size.y,
         ],
         egui::TextEdit::singleline(&mut text)
             .id(id)
             .hint_text(hint)
+            .vertical_align(egui::Align::Center)
             .char_limit(limit)
             .frame(false),
     );
@@ -1627,7 +1673,7 @@ fn hatch_tile(
         egui::Align2::CENTER_CENTER,
         label,
         egui::FontId::proportional(13.0),
-        INK,
+        chrome::colors(ui).ink,
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(

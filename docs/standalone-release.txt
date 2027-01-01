@@ -1,4 +1,4 @@
-FORMO 0.1.1 Alpha · Windows x64
+FORMO 0.1.2 Alpha · Windows x64
 
 独立 Rust 桌面版
 ================
@@ -13,6 +13,13 @@ tools\formo-cli.exe 是命令行和 MCP 入口。可选的 Rust 插件须显式�
 connected-room.fm 展示同一圈墙上的窗与相邻贴地门。按 START.txt 从空白工程练习。
 可在选定的相邻台阶顶面上用 P 推拉至另一个顶面的高度，或输入带符号的距离改变高低。
 悬停预览，Esc 取消。用 Ctrl+Z 和 Ctrl+Y 对照操作前后，Ctrl+S 保存。
+
+0.1.2 更新
+-----------
+* 快速点击按松手位置命中。双击模型结构中的组名后移回视口，仍可进入组内编辑。
+* 框选、粘贴或放置剖面时，松开左键前可按 Esc 取消。双键平移结束时不会误提交移动。
+* 改进快捷键搜索和冲突提示。移动时可分别填写 X、Y、Z，状态栏为数值输入留出空间。
+* 调整中英文工具栏、菜单和右栏的留白。长线型名不再挤掉色块和“自动”按钮。
 
 0.1.1 更新
 -----------
@@ -62,6 +69,17 @@ dimensions. In connected-room.fm a window and a floor-level door share a perimet
 Use START.txt to build from scratch. On supported adjoining raised faces, press P, pick
 a top face and point to a neighboring top to match its level. A signed distance can move
 it beyond that height. Esc cancels. Ctrl+Z and Ctrl+Y undo and redo. Ctrl+S saves.
+
+Changes in 0.1.2
+----------------
+* Quick clicks use the release position. Double-click a group name in the Outliner and move
+  back to the viewport immediately to edit the group.
+* Press Esc before releasing the left button to cancel a selection box, paste or section
+  placement. Ending a two-button pan no longer commits an unintended move.
+* Shortcut search and conflict messages are clearer. Move accepts separate X, Y and Z values.
+  The status bar reserves space for measurements.
+* Toolbars, menus and the sidebar have more space for both languages. Long line type names
+  leave the colour swatch and Auto button accessible.
 
 Changes in 0.1.1
 ----------------

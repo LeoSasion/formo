@@ -92,10 +92,11 @@ impl Workbench {
             return;
         }
         let page = self.appearance.page;
-        egui::ScrollArea::vertical()
-            .id_salt(("style page", page))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        super::super::inspector::library_body(
+            ui,
+            ("style page", page),
+            ui.available_height(),
+            |ui| {
                 ui.add_enabled_ui(
                     self.session.is_some() && !self.busy && self.appearance.pending.is_none(),
                     |ui| match page {
@@ -104,7 +105,8 @@ impl Workbench {
                         StylePage::Mix => self.style_mix(ui),
                     },
                 );
-            });
+            },
+        );
     }
 
     fn browse_styles(&mut self, ui: &mut Ui, current: Option<&str>) {

@@ -1006,6 +1006,7 @@ impl Workbench {
                                     chrome::colors(ui).ink,
                                 );
                                 if response.on_hover_text(&choice.base.name).clicked()
+                                    && !active
                                     && !dialog.uploading
                                 {
                                     dialog.select(Some(choice.clone()));
@@ -1346,6 +1347,81 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("missing material control {label} in {bounds:?}"))
+    }
+
+    #[test]
+    fn material_library_reselect_keeps_drafts_and_another_card_still_switches() {
+        fn fields(app: &Workbench) -> &MaterialFields {
+            let dialog = app.material_library.dialog.as_ref().unwrap();
+            dialog.fields.as_ref().unwrap()
+        }
+
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.native = Some(Projects::default());
+        app.chinese = false;
+        for name in ["Pine", "Ash"] {
+            app.materials.push(Material {
+                name: name.into(),
+                color: [90, 80, 70, 255],
+                texture: None,
+            });
+        }
+        let mut draft = MaterialDialog::default();
+        draft.select(Some(MaterialChoice {
+            library: None,
+            base: app.materials[0].clone(),
+        }));
+        app.material_library.dialog = Some(draft);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280., 720.));
+        let draw = |app: &mut Workbench, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.material_dialog(ctx),
+            )
+        };
+        let click = |app: &mut Workbench, pos| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            draw(app, vec![button(false)]);
+        };
+        for _ in 0..3 {
+            draw(&mut app, vec![]);
+        }
+        let frame = draw(&mut app, vec![]);
+        let label = visible_material_label(&frame, screen, "Name");
+        click(&mut app, label.center() + Vec2::X * 120.);
+        draw(&mut app, vec![egui::Event::Text("Summer".into())]);
+        let name = fields(&app).name.clone();
+        assert!(name.contains("Summer"));
+        let frame = draw(&mut app, vec![]);
+        let pine = visible_material_label(&frame, screen, "Pine").center();
+        let ash = visible_material_label(&frame, screen, "Ash").center();
+        click(&mut app, pine);
+        assert_eq!(fields(&app).name, name);
+        click(&mut app, ash);
+        assert_eq!(fields(&app).name, "Ash");
+
+        // An RGB edit accepted in the color picker is still a library draft.
+        let dialog = app.material_library.dialog.as_mut().unwrap();
+        dialog.fields.as_mut().unwrap().color = [12, 34, 56];
+        click(&mut app, ash);
+        assert_eq!(fields(&app).color, [12, 34, 56]);
+        click(&mut app, pine);
+        assert_eq!(fields(&app).name, "Pine");
+        assert_eq!(fields(&app).color, [90, 80, 70]);
+        assert_eq!(app.materials[0].name, "Pine");
+        assert_eq!(app.materials[1].color, [90, 80, 70, 255]);
     }
 
     #[test]

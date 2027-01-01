@@ -769,6 +769,8 @@ pub struct ViewportResponse {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) move_turn: Option<rotation::MoveTurn>,
     pub clicked: bool,
+    pub(crate) selection_modifiers: egui::Modifiers,
+    pub(crate) selection_position: Option<Pos2>,
     pub(crate) drag_anchor: Option<(Option<String>, PlaneAnchor)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) section_grab: Option<Result<(u64, PlaneAnchor), ()>>,
@@ -1417,6 +1419,12 @@ pub(crate) struct ReferenceMotion {
     pub turn: Option<(PlaneAnchor, f64)>,
 }
 
+#[derive(Clone, Copy)]
+struct NavigationDrag {
+    pivot: Vec3,
+    last: Pos2,
+}
+
 pub struct Viewport {
     cube_labels: cube_labels::Labels,
     slot: usize,
@@ -1450,7 +1458,7 @@ pub struct Viewport {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) reference_motion: Option<ReferenceMotion>,
     pub(crate) image_preview: Option<ImagePreview>,
-    drag_pivot: Option<Vec3>,
+    navigation_drag: Option<NavigationDrag>,
     cube_press: bool,
     last_middle_click: Option<(f64, Pos2)>,
     wheel_focus: Option<Vec3>,
@@ -1591,7 +1599,7 @@ impl Viewport {
             #[cfg(not(target_arch = "wasm32"))]
             reference_motion: None,
             image_preview: None,
-            drag_pivot: None,
+            navigation_drag: None,
             cube_press: false,
             last_middle_click: None,
             wheel_focus: None,
@@ -1807,6 +1815,15 @@ impl Viewport {
         self.cancel_navigation();
     }
 
+    pub(super) fn cancel_selection_box(&mut self) -> bool {
+        // Escape can precede the frame where egui recognizes a box drag.
+        if self.drag_origin.is_none() || self.cube_press || self.navigation_drag.is_some() {
+            return false;
+        }
+        self.consume_model_press();
+        true
+    }
+
     pub(super) fn cancel_model_press(&mut self) {
         self.ignore_model_release |= self.has_model_press();
         self.eraser = EraseStroke::default();
@@ -1820,7 +1837,7 @@ impl Viewport {
         }
         self.scale_drag = None;
         self.box_start = None;
-        self.drag_pivot = None;
+        self.navigation_drag = None;
         self.move_drag_base = None;
         self.drag_origin.take().is_some()
     }
@@ -1859,7 +1876,7 @@ impl Viewport {
         self.camera.home_distance = None;
         self.drag_origin = None;
         self.move_drag_base = None;
-        self.drag_pivot = None;
+        self.navigation_drag = None;
         self.last_middle_click = None;
         self.wheel_focus = None;
     }
@@ -2840,10 +2857,21 @@ impl Viewport {
             .then(|| picture_cage.or_else(|| self.scale_cage(selection, matches!(tool, ViewportTool::Flip(_)))))
             .flatten();
         let selected = selection.last().map(String::as_str);
-        let (canvas, response) = ui.allocate_exact_size(
+        let (canvas, mut response) = ui.allocate_exact_size(
             ui.available_size().max(Vec2::splat(1.0)),
             egui::Sense::click_and_drag(),
         );
+        // The context menu, the cube and geometry picking all read this response.
+        // Bind them to the same release, keeping egui's fallback for a long touch.
+        if response.secondary_clicked() {
+            let release = ui.input(|input| input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Secondary, pressed: false, pos, ..
+                } => Some(*pos),
+                _ => None,
+            }));
+            response.interact_pointer_pos = release.or(response.interact_pointer_pos);
+        }
         let photo = self.photo.clone();
         let rect = photo.as_ref().map_or(canvas, |photo| photo.rect(canvas));
         self.last_rect = rect;
@@ -2876,23 +2904,25 @@ impl Viewport {
         // release following it. egui's click/stop flags cover the whole frame.
         let mut press_origin = None;
         let mut released = None;
+        let mut primary_at_middle = primary_down;
         let mut restarted = false;
         let mut finish_previous = false;
         #[cfg(not(target_arch = "wasm32"))]
         let mut cut_requested = false;
         #[cfg(not(target_arch = "wasm32"))]
         let line_start = focused && positioned && matches!(tool, ViewportTool::Line { start: None, .. });
-        ui.input(|input| {
-            for event in &input.events {
-                let egui::Event::PointerButton { pos, button, pressed, modifiers: _mods } = event else { continue };
+        let release_modifiers = ui.input(|input| {
+            let mut events = input.events.iter();
+            while let Some(event) = events.next() {
+                let egui::Event::PointerButton { pos, button, pressed, modifiers } = event else { continue };
                 #[cfg(not(target_arch = "wasm32"))]
                 if line_start && *button == egui::PointerButton::Primary {
                     // A chord begins on mouse-down. Releasing Ctrl before
                     // mouse-up must not silently start an ordinary line.
                     if *pressed {
-                        self.line_ctrl_down = _mods.ctrl && rect.contains(*pos);
+                        self.line_ctrl_down = modifiers.ctrl && rect.contains(*pos);
                     } else {
-                        cut_requested = std::mem::take(&mut self.line_ctrl_down) || _mods.ctrl;
+                        cut_requested = std::mem::take(&mut self.line_ctrl_down) || modifiers.ctrl;
                     }
                 }
                 if !matches!(button, egui::PointerButton::Primary | egui::PointerButton::Middle) {
@@ -2900,6 +2930,27 @@ impl Viewport {
                 }
                 if !pressed {
                     released = Some((*button, *pos));
+                    // One owned gesture per frame. A later click or key change
+                    // must not change the release position or its modifiers.
+                    if *button == egui::PointerButton::Middle {
+                        // Only a primary button already down at release can pan.
+                        primary_at_middle = events.find_map(|event| match event {
+                            egui::Event::PointerButton {
+                                button: egui::PointerButton::Primary, pressed, ..
+                            } => Some(!pressed),
+                            _ => None,
+                        }).unwrap_or(primary_down);
+                        // A remaining left release still belongs to the pan, even if
+                        // the middle button came up first.
+                        finish_previous = primary_down;
+                        return *modifiers;
+                    }
+                    if !middle_active
+                        && matches!(tool, ViewportTool::Select | ViewportTool::Orbit | ViewportTool::Zoom)
+                    {
+                        finish_previous = primary_down;
+                        return *modifiers;
+                    }
                 } else if transforming {
                     if released.is_some() && continuing {
                         finish_previous = true;
@@ -2911,6 +2962,7 @@ impl Viewport {
                     press_origin.get_or_insert((*button, *pos));
                 }
             }
+            input.modifiers
         });
         #[cfg(not(target_arch = "wasm32"))]
         if !line_start || !primary_down {
@@ -2926,13 +2978,13 @@ impl Viewport {
         }
         if !focused || !positioned {
             self.drag_origin = None;
-            self.drag_pivot = None;
+            self.navigation_drag = None;
         } else if let Some((_, point)) = press_origin.filter(|(_, point)| rect.contains(*point))
             && (owns_pointer || response.is_pointer_button_down_on() || response.contains_pointer())
         {
             self.cube_press = !middle_active && cube.is_some_and(|c| c.hit(self.camera.cube_frame(frame), point).is_some());
             self.drag_origin = Some(point);
-            self.drag_pivot = None;
+            self.navigation_drag = None;
         }
         if !focused || !positioned || primary_down {
             self.last_middle_click = None;
@@ -2948,9 +3000,8 @@ impl Viewport {
                 state.get_temp::<NavigationPreferences>(egui::Id::new("navigation-preferences"))
             })
             .unwrap_or_default();
-        let pan = (middle && primary_down)
-            || (middle && shift != navigation_prefs.middle_drag_pans)
-            || (shift
+        let pan = (middle && (primary_at_middle || release_modifiers.shift != navigation_prefs.middle_drag_pans))
+            || (release_modifiers.shift
                 && primary
                 && !middle
                 && !zoom_tool
@@ -2980,8 +3031,10 @@ impl Viewport {
             .drag_origin
             .zip(released)
             .and_then(|(origin, (_, end))| {
-                if self.drag_pivot.is_some() {
-                    Some(ui.input(|input| input.pointer.delta()))
+                if let Some(drag) = self.navigation_drag {
+                    // A later move or PointerGone in this frame must not
+                    // extend the drag or discard its final segment.
+                    Some(end - drag.last)
                 } else {
                     let delta = end - origin;
                     (delta.length()
@@ -2990,8 +3043,10 @@ impl Viewport {
                     .then_some(delta)
                 }
             });
-        if !self.locked && navigation.is_some() && (response.dragged() || release_delta.is_some()) {
-            let pivot = self.drag_pivot.unwrap_or_else(|| {
+        if !self.locked && navigation.is_some() && (response.dragged() || release_delta.is_some())
+            && let Some(last) = released.map(|(_, end)| end).or_else(|| ui.input(|i| i.pointer.latest_pos()))
+        {
+            let pivot = self.navigation_drag.map(|drag| drag.pivot).unwrap_or_else(|| {
                 if on_cube {
                     return self.framing_bounds(
                         orbit_selection,
@@ -3006,7 +3061,7 @@ impl Viewport {
                     .and_then(|point| self.geometry.surface_at(frame.ray(rect, point)))
                     .unwrap_or(self.camera.target)
             });
-            self.drag_pivot = Some(pivot);
+            self.navigation_drag = Some(NavigationDrag { pivot, last });
             let drag = release_delta.unwrap_or_else(|| {
                 let drag = response.drag_delta();
                 if response.drag_started() {
@@ -3017,7 +3072,7 @@ impl Viewport {
             });
             if !on_cube && drag_zoom {
                 let factor = 0.9_f32.powf(-drag.y * 0.035);
-                if shift {
+                if release_modifiers.shift {
                     if self.perspective() && drag.y != 0. {
                         // Match ordinary drag magnification at the target depth
                         // by changing the lens while keeping the eye fixed.
@@ -3070,11 +3125,11 @@ impl Viewport {
                     .map(|end| Rect::from_two_pos(start, end.clamp(rect.min, rect.max)));
             }
         }
-        let cube_dragged = on_cube && self.drag_pivot.is_some();
+        let cube_dragged = on_cube && self.navigation_drag.is_some();
         let press_point = self.drag_origin.filter(|_| !on_cube);
         if finish_previous || (!primary_down && !middle_down) {
             self.drag_origin = None;
-            self.drag_pivot = None;
+            self.navigation_drag = None;
         }
         let navigation =
             navigation.filter(|_| primary_down || middle_down || release_delta.is_some());
@@ -3082,6 +3137,11 @@ impl Viewport {
         if press_origin.is_some_and(|(button, _)| button == egui::PointerButton::Primary) {
             // The press itself can share a frame with focus or pointer loss.
             self.ignore_model_release = !focused || !positioned;
+            if owns_pointer && !on_cube && !middle_active && matches!(tool, ViewportTool::Select)
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                self.consume_model_press();
+            }
         }
         let ignore_release = self.ignore_model_release;
         if finish_previous {
@@ -3119,7 +3179,7 @@ impl Viewport {
             && focused
             && !primary_down
             && response.clicked_by(egui::PointerButton::Middle)
-            && let Some(pointer) = interaction
+            && let Some((egui::PointerButton::Middle, pointer)) = released
         {
             let time = ui.input(|input| input.time);
             let (delay, distance) = ui.ctx().options(|options| {
@@ -3237,6 +3297,7 @@ impl Viewport {
             .copied()
             .unwrap_or(0.0);
         let clicked = !zoom_tool
+            && !on_cube
             && primary_clicked
             && navigation.is_none()
             && cube_face.is_none()
@@ -4607,7 +4668,7 @@ impl Viewport {
                     let owners = self.geometry.box_select(frame, rect, area, crossing);
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        let mods = ui.input(|i| i.modifiers);
+                        let mods = release_modifiers;
                         let combining = (mods.ctrl || mods.shift) && part.is_some_and(|p| p.requires_element_rows());
                         let pick = self.geometry.box_parts(frame, rect, area, crossing, &owners, combining);
                         box_guides=self.geometry.box_guides(frame,rect,area,crossing);
@@ -4628,7 +4689,7 @@ impl Viewport {
                     edit::draw_box(&painter, area, crossing, marker);
                 }
             }
-            if !primary_down {
+            if finish_previous || !primary_down {
                 self.box_start = None;
             }
         } else if !window_tool {
@@ -4926,7 +4987,7 @@ impl Viewport {
         let boundary_pick = if clicked && matches!(tool, ViewportTool::Select)
             && (!self.geometry.editable_sources.is_empty() || !self.geometry.guides.is_empty())
         {
-            let modifiers = ui.input(|i| i.modifiers);
+            let modifiers = release_modifiers;
             let (delay, radius) = ui.ctx().options(|o|
                 (o.input_options.max_double_click_delay, o.input_options.max_click_dist));
             let previous = part.map(Arc::as_ref);
@@ -5033,7 +5094,7 @@ impl Viewport {
         #[cfg(not(target_arch="wasm32"))]
         let boundary_pick=if clicked && matches!(tool,ViewportTool::Select)&&object.is_none()
             && matches!(boundary_pick,None|Some(BoundaryPick::ClearParts))&&box_hits.is_none()
-            && !ui.input(|i|i.modifiers.shift||i.modifiers.ctrl) {
+            && !release_modifiers.shift && !release_modifiers.ctrl {
             pointer.and_then(|p|self.section_box_at(p,None)).map(BoundaryPick::SectionBox).or(boundary_pick)
         }else{boundary_pick};
         #[cfg(not(target_arch = "wasm32"))]
@@ -5045,7 +5106,7 @@ impl Viewport {
             if response.secondary_clicked() {
                 response.interact_pointer_pos().and_then(|pointer| self.geometry.selectable_plane(
                     CursorProjection { frame, rect, pointer }, &painter, context_target.as_deref()))
-            } else if clicked && !ui.input(|i| i.modifiers.shift || i.modifiers.ctrl) {
+            } else if clicked && !release_modifiers.shift && !release_modifiers.ctrl {
                 projection.and_then(|cursor| self.geometry.selectable_plane(cursor, &painter, object.as_deref()))
             } else { None }
         } else { None };
@@ -5083,6 +5144,8 @@ impl Viewport {
             #[cfg(not(target_arch = "wasm32"))]
             move_turn: None,
             clicked: !blocked && (clicked || transform_released) && pointer.is_some() || scale_release,
+            selection_modifiers: release_modifiers,
+            selection_position: click_position,
             drag_anchor,
             #[cfg(not(target_arch = "wasm32"))]
             section_grab: section_grab.map(|hit| hit.map(|(id, mut grabbed)| {
@@ -11256,7 +11319,7 @@ mod tests {
             #[cfg(not(target_arch = "wasm32"))]
             reference_motion: None,
             image_preview: None,
-            drag_pivot: None,
+            navigation_drag: None,
             cube_press: false,
             last_middle_click: None,
             wheel_focus: None,
@@ -11382,7 +11445,7 @@ mod tests {
             #[cfg(not(target_arch = "wasm32"))]
             reference_motion: None,
             image_preview: None,
-            drag_pivot: None,
+            navigation_drag: None,
             cube_press: false,
             last_middle_click: None,
             wheel_focus: None,
@@ -12218,7 +12281,7 @@ mod tests {
             let yaw = v.camera.yaw;
             step(&mut v, vec![Event::PointerMoved(end)]);
             assert!(v.camera.yaw > yaw);
-            assert!(v.drag_pivot.unwrap().abs_diff_eq(pivot, 0.0001));
+            assert!(v.navigation_drag.unwrap().pivot.abs_diff_eq(pivot, 0.0001));
             step(&mut v, vec![button(end, false)]);
             let new = v.camera.frame(rect, v.geometry.bounds);
             assert!(

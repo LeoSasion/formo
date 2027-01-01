@@ -6,7 +6,7 @@
 
 | Task | Start here |
 | --- | --- |
-| Try the offline Windows x64 desktop | [Download 0.1.1 Alpha](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.1-alpha) · [Quick start](../../standalone-quickstart.txt) · [Scope, limitations and feedback](../../standalone-release.txt) |
+| Try the offline Windows x64 desktop | [Download 0.1.2 Alpha](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.2-alpha) · [Quick start](../../standalone-quickstart.txt) · [Scope, limitations and feedback](../../standalone-release.txt) |
 | Build the standalone desktop | [Build without Python](CONTRIBUTING.md#standalone-desktop-build) · [Try the four-wall sample](rust-standalone.md#run-the-standalone-desktop) · [Verify a local ZIP](rust-standalone.md#verify-a-standalone-candidate) |
 | Run the native CLI | [Create and inspect a wall](README.md#build-and-inspect-a-wall) · [Examples](examples/README.md) |
 | Use service mode or Web | [Set up the document service](CONTRIBUTING.md#document-service) · [Build the client](../../../rust/formo_workbench/README.md) |

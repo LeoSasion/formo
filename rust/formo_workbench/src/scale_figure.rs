@@ -254,15 +254,15 @@ impl Gallery {
     ) -> Option<&'static Person> {
         self.poll(ui.ctx(), saved);
         let mut clicked = None;
-        let gap = 6.;
-        let width = ((ui.available_width() - 2.) / people().len() as f32 - gap)
-            .floor()
-            .clamp(74., 116.);
+        let gap = 12.;
+        let count = people().len() as f32;
+        let width = ((ui.available_width() - gap * (count - 1.) - 1.) / count)
+            .clamp(78., 116.);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
             for person in people() {
                 let (rect, row) =
-                    ui.allocate_exact_size(egui::vec2(width, 145.), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(width, 160.), egui::Sense::click());
                 let on = selected == Some(person.key);
                 let colors = chrome::colors(ui);
                 let fill = if on {
@@ -316,14 +316,14 @@ impl Gallery {
                     person.name
                 };
                 ui.painter().text(
-                    center + egui::vec2(0., 59.),
+                    center + egui::vec2(0., 66.),
                     egui::Align2::CENTER_CENTER,
                     title,
                     chrome::medium(14.),
                     chrome::colors(ui).ink,
                 );
                 ui.painter().text(
-                    center + egui::vec2(0., 78.),
+                    center + egui::vec2(0., 89.),
                     egui::Align2::CENTER_CENTER,
                     format!("{:.2} m", person.height),
                     egui::FontId::proportional(13.),
@@ -340,14 +340,19 @@ impl Gallery {
 
 impl Workbench {
     pub(super) fn figure_dialog(&mut self, ui: &mut Ui, gallery: &mut Gallery) -> bool {
-        ui.set_width(chrome::dialog_width(ui.ctx(), 526.));
+        ui.set_width(chrome::dialog_width(ui.ctx(), 548.));
         chrome::dialog_title(ui, self.t("Insert scale figure", "插入比例人物"));
         ui.label(self.t(
             "Choose a figure, then click its base point in the model.",
             "选择人物，再在模型中单击落脚点。",
         ));
-        ui.add_space(12.);
-        if let Some(person) = gallery.show(ui, None, self.chinese, None)
+        ui.add_space(16.);
+        let selected = egui::ScrollArea::vertical()
+            .max_height((chrome::dialog_body_height(ui.ctx()) - 74.).max(80.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| gallery.show(ui, None, self.chinese, None))
+            .inner;
+        if let Some(person) = selected
             && let Some((tile, handle)) = gallery.ready.get(person.key)
         {
             self.place_figure(person.name, person.height, tile.clone(), handle.clone());
@@ -617,6 +622,7 @@ impl Editor {
         );
         #[cfg(feature = "qa-benchmark")]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-figure-enabled"), _toggle.center()));
+        ui.add_space(8.);
         if let Some(person) = self.gallery.show(
             ui,
             Some(&self.defaults.pick),
@@ -627,6 +633,7 @@ impl Editor {
             self.defaults.enabled = true;
             self.error = None;
         }
+        ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(

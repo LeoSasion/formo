@@ -77,7 +77,7 @@ impl Workbench {
                 Self::style_name(name, chinese)
             }
         };
-        let prompt = self.t("Choose source style", "选择来源样式");
+        let name = selected.map_or(self.t("Choose source style", "选择来源样式"), label);
         if ui.clip_rect().height() < 430.0 {
             let mut next = selected;
             let source_id = "style-mix-source";
@@ -85,12 +85,14 @@ impl Workbench {
             chrome::combo_box(source_id)
                 .width(ui.available_width())
                 .truncate()
-                .selected_text(selected.map_or(prompt, label))
+                .selected_text(name)
                 .show_ui(ui, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     let opened_with_focus = ui.memory(|m| m.has_focus(button_id));
                     for i in 0..sources.len() {
-                        let option = chrome::combo_option(ui, &mut next, Some(i), label(i));
+                        let source = label(i);
+                        let option = chrome::combo_option(ui, &mut next, Some(i), source)
+                            .on_hover_text(source);
                         if opened_with_focus && i == selected.unwrap_or(0) {
                             option.request_focus();
                         }
@@ -99,7 +101,9 @@ impl Workbench {
                             ui.memory_mut(|m| m.request_focus(button_id));
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_text(name);
             if next != selected {
                 self.appearance.mix.source = next.map(|i| sources[i].name.clone());
             }
@@ -111,7 +115,6 @@ impl Workbench {
                 ))
                 .color(chrome::colors(ui).muted),
             );
-            let name = selected.map_or(prompt, label);
             ui.add(egui::Label::new(RichText::new(name).strong()).truncate())
                 .on_hover_text(name);
         }

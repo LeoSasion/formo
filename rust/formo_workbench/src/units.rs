@@ -676,6 +676,11 @@ impl Workbench {
         self.units.dialog.is_some()
     }
 
+    #[cfg(feature = "qa-benchmark")]
+    pub(super) fn units_editing_defaults(&self) -> Option<bool> {
+        self.units.dialog.as_ref().map(|dialog| dialog.new_documents)
+    }
+
     pub(super) fn open_units(&mut self, ctx: &Context) {
         if self.busy || self.units_modal() {
             return;
@@ -945,7 +950,7 @@ impl Workbench {
         let Some(mut dialog) = self.units.dialog.take() else {
             return;
         };
-        let width = chrome::dialog_width(ctx, if self.chinese { 660.0 } else { 728.0 });
+        let width = chrome::dialog_width(ctx, if self.chinese { 688.0 } else { 780.0 });
         let mut cancel = false;
         let mut apply = false;
         let before = (
@@ -975,16 +980,17 @@ impl Workbench {
                 self.t("Units", "单位"),
                 self.t("New Document Defaults", "新文档默认值"),
             ];
+            let columns = width >= if self.chinese { 620.0 } else { 700.0 };
             egui::ScrollArea::vertical()
                 .max_height(chrome::dialog_body_height(ctx))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    if width >= 580.0 {
+                    if columns {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 36.0;
                             ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 5.0;
-                                unit_tabs(ui, tab_labels, &mut dialog.new_documents, 156.0);
+                                ui.spacing_mut().item_spacing.y = 7.0;
+                                unit_tabs(ui, tab_labels, &mut dialog.new_documents, 176.0);
                             });
                             ui.vertical(|ui| self.units_form(ui, &mut dialog));
                         });
@@ -1011,7 +1017,8 @@ impl Workbench {
                 cancel |= ui
                     .add_enabled(
                         !self.busy,
-                        chrome::dialog_secondary(self.t("Cancel", "取消")),
+                        chrome::dialog_secondary(self.t("Cancel", "取消"))
+                            .min_size(Vec2::new(100.0, 40.0)),
                     )
                     .clicked();
             });
@@ -1084,11 +1091,12 @@ impl Workbench {
             &mut dialog.current
         };
         ui.add_enabled_ui(!self.busy, |ui| {
+            ui.spacing_mut().interact_size.y = 38.0;
             let label = if self.chinese { 60. } else { 76. };
             let precision = precision_width(self.chinese);
             let column = (ui.available_width() - label - precision - 28.).max(72.);
             let caption = |ui: &mut Ui, name: &str| {
-                let size = Vec2::new(label, 36.);
+                let size = Vec2::new(label, 38.);
                 ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                     ui.set_min_size(size);
                     ui.label(RichText::new(name).color(chrome::colors(ui).muted));
@@ -1096,7 +1104,7 @@ impl Workbench {
             };
             egui::Grid::new("document unit fields")
                 .num_columns(3)
-                .spacing(Vec2::new(14.0, 15.0))
+                .spacing(Vec2::new(14.0, 12.0))
                 .show(ui, |ui| {
                     caption(ui, self.t("Length", "长度"));
                     self.unit_choice(
@@ -1139,6 +1147,7 @@ impl Workbench {
                             self.chinese,
                         ))
                         .show_ui(ui, |ui| {
+                            ui.set_min_width(if self.chinese { 116.0 } else { 168.0 });
                             chrome::combo_option(
                                 ui,
                                 &mut settings.area_precision,
@@ -1212,7 +1221,12 @@ impl Workbench {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.;
                     caption(ui, self.t("Preview", "预览"));
-                    ui.label(&dialog.preview);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        for line in dialog.preview.lines() {
+                            ui.add(egui::Label::new(line).wrap());
+                        }
+                    });
                 });
             }
         });
@@ -1269,6 +1283,8 @@ impl Workbench {
             .truncate()
             .selected_text(name(value))
             .show_ui(ui, |ui| {
+                // The popup must also fit long choices in a narrow document dialog.
+                ui.set_min_width(if self.chinese { 204.0 } else { 312.0 });
                 if auto {
                     chrome::combo_option(ui, value, "auto".into(), name("auto"));
                 }
@@ -1298,20 +1314,21 @@ impl Workbench {
 }
 
 fn unit_tabs(ui: &mut Ui, labels: [&str; 2], defaults: &mut bool, width: f32) {
+    let inset = chrome::SELECTION_LABEL_INSET;
     let captions = labels.map(|label| {
         ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), chrome::colors(ui).ink)
+            .layout_no_wrap(label.to_owned(), FontId::proportional(16.0), chrome::colors(ui).ink)
     });
     let widest = captions
         .iter()
-        .map(|text| text.size().x + 22.0)
+        .map(|text| text.size().x + 2.0 * inset)
         .fold(width, f32::max);
     for ((is_default, name), text) in [false, true].into_iter().zip(labels).zip(captions) {
         let selected = *defaults == is_default;
         let width = if width > 0.0 {
             widest
         } else {
-            text.size().x + 22.0
+            text.size().x + 2.0 * inset
         };
         let response = ui.add(
             egui::Button::new("")
@@ -1331,7 +1348,7 @@ fn unit_tabs(ui: &mut Ui, labels: [&str; 2], defaults: &mut bool, width: f32) {
             ui.painter().add(chrome::list_row_background(&response, selected));
         }
         ui.painter().galley(
-            response.rect.left_center() + Vec2::new(11.0, -text.size().y / 2.0),
+            response.rect.left_center() + Vec2::new(inset, -text.size().y / 2.0),
             text,
             chrome::colors(ui).ink,
         );
@@ -1377,6 +1394,7 @@ fn precision_choice(
         .width(precision_width(chinese))
         .selected_text(label((*precision).min(max)))
         .show_ui(ui, |ui| {
+            ui.set_min_width(if chinese { 104.0 } else { 120.0 });
             for places in 0..=max {
                 chrome::combo_option(ui, precision, places, label(places));
             }
@@ -1403,7 +1421,7 @@ mod tests {
             app.session = Some("test".into());
             app.chinese = cn;
             app.open_units(&ctx);
-            for (w, h) in [(1480., 820.), (540., 640.)] {
+            for (w, h) in [(1480., 820.), (1280., 720.), (540., 640.)] {
                 let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
                 let mut output = FullOutput::default();
                 for _ in 0..4 {
@@ -1423,6 +1441,14 @@ mod tests {
                 for label in labels {
                     let x = locate(label);
                     assert!((left - x).abs() <= 1., "{label} at {x}, expected {left}");
+                }
+                let tab = locate(if cn { "新文档默认值" } else { "New Document Defaults" });
+                if w >= 1280. {
+                    assert!(tab < left);
+                }
+                let preview = &app.units.dialog.as_ref().unwrap().preview;
+                for line in preview.lines() {
+                    assert!(locate(line) > left);
                 }
                 locate(if cn { "应用" } else { "Apply" });
                 locate(if cn { "取消" } else { "Cancel" });

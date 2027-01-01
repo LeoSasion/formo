@@ -76,7 +76,7 @@ impl Panel {
             Self::Styles => ("Style Library", "样式库"),
             Self::Components => ("Components", "组件"),
             Self::Parts => ("Parts", "零件"),
-            Self::Annotations => ("Section & Annotations", "截面与标注"),
+            Self::Annotations => ("Section & Annotations", "剖面与标注"),
             Self::Drawing => ("Drawing and Snapping", "绘制与捕捉"),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Blender => ("Blender Render", "Blender 渲染"),
@@ -725,6 +725,16 @@ impl Action {
         app.t(en, zh)
     }
 
+    // Keep earlier toolbar names discoverable in both search surfaces. The
+    // persisted action and its shortcut stay the same.
+    pub(super) fn search_aliases(self) -> &'static str {
+        match self {
+            Tool(super::Tool::Extrude) => "extrude 拉伸 pushpull",
+            ShowPanel(Panel::Annotations) => "截面与标注",
+            _ => "",
+        }
+    }
+
     pub(super) fn labels(self, app: &Workbench) -> (&'static str, &'static str) {
         match self {
             New => ("New", "新建"),
@@ -886,8 +896,7 @@ impl Action {
                 Panel::Styles => Panel::Styles.label(),
                 Panel::Components => ("Component Library", "组件库"),
                 Panel::Parts => ("Parts Panel", "零件面板"),
-                Panel::Annotations => ("Section & Annotations", "截面与标注"),
-                Panel::Drawing => Panel::Drawing.label(),
+                Panel::Annotations | Panel::Drawing => panel.label(),
                 #[cfg(not(target_arch = "wasm32"))]
                 Panel::Blender => ("Render with Blender…", "使用 Blender 渲染…"),
                 #[cfg(not(target_arch = "wasm32"))]
@@ -921,6 +930,17 @@ impl Action {
                 self,
                 SaveAs | Close | CloseProject | RecoverProjects | CopyPath | ExportVideo | ImportStl | ImportGlb
             ))
+    }
+
+    fn menu_gap(self) -> f32 {
+        match self {
+            ImportImage | Save | Close | Cut | SelectAll | RenameSelection
+            | Tool(super::Tool::Circle | super::Tool::Arc | super::Tool::Rotate
+                | super::Tool::Flip | super::Tool::Offset)
+            | Section | SolidTools | ShowPanel(Panel::Structure) | TogglePanel | DocumentUnits
+            | About => 14.,
+            _ => 0.,
+        }
     }
 
     pub(super) fn visible(self, app: &Workbench) -> bool {
@@ -2926,7 +2946,8 @@ impl Workbench {
     pub(super) fn tools_menu(&mut self, ui: &mut Ui, width: f32) {
         let button = self.command_dropdown(ui, "toolbox", self.t("Toolbox", "工具箱"), width, true);
         chrome::menu(&button).show(|ui| {
-            ui.set_min_width(236.0);
+            // The toolbox carries the same long names and bindings as Tools and Draw.
+            ui.set_width(self.command_menu_width());
             self.menu_item(ui, Search);
             #[cfg(not(target_arch = "wasm32"))]
             self.menu_item(ui, CustomizeRail);
@@ -2960,6 +2981,31 @@ impl Workbench {
         });
     }
 
+    // End the first page of a submenu on a complete row. Only visible
+    // commands and the gaps above them contribute to its height.
+    fn submenu_height(&self, group: &[Action], room: f32) -> f32 {
+        if group == CAMERA {
+            // The standard views use a separate two-column header.
+            return chrome::menu_list_height(room);
+        }
+        let mut height = chrome::MENU_ROW_HEIGHT;
+        let mut rows = 0;
+        let mut gaps = 0.;
+        for &action in group {
+            if !action.visible(self) {
+                continue;
+            }
+            gaps += action.menu_gap();
+            rows += 1 + usize::from(action == SelectNone); // Select submenu
+            let bottom = chrome::menu_rows_height(rows) + gaps;
+            if bottom > room {
+                break;
+            }
+            height = bottom;
+        }
+        height
+    }
+
     pub(super) fn main_menu(&mut self, ui: &mut Ui) {
         ui.set_min_width(224.0);
         for ((en, zh), group) in [
@@ -2971,11 +3017,13 @@ impl Workbench {
             (("Window", "窗口"), WINDOW),
             (("Help", "帮助"), HELP),
         ] {
+            if group == CAMERA || group == WINDOW {
+                ui.add_space(8.0);
+            }
             ui.menu_button(self.t(en, zh), |ui| {
                 ui.set_width(self.command_menu_width());
-                let height = chrome::menu_list_height(
-                    (ui.ctx().content_rect().height() - 190.0).clamp(196., 760.),
-                );
+                let room = (ui.ctx().content_rect().height() - 190.0).clamp(196., 760.);
+                let height = self.submenu_height(group, room);
                 ui.set_max_height(height);
                 egui::ScrollArea::vertical()
                     .id_salt(("main-menu", en))
@@ -2987,6 +3035,10 @@ impl Workbench {
                             ui.separator();
                         }
                         for &action in group {
+                            let gap = action.menu_gap();
+                            if gap > 0. && action.visible(self) {
+                                ui.add_space(gap);
+                            }
                             self.menu_item(ui, action);
                             if action == SelectNone {
                                 self.selection_menu(ui, false);
@@ -3374,7 +3426,7 @@ impl Workbench {
             return;
         }
         chrome::context_menu(response).show(|ui| {
-            ui.set_min_width(204.0);
+            ui.set_min_width(if self.chinese { 204.0 } else { 248.0 });
             if cube_menu {
                 for action in [Perspective, TwoPoint, Parallel] {
                     self.menu_item(ui, action);
@@ -3389,6 +3441,10 @@ impl Workbench {
             if self.direct_pick_menu(ui, response) {
                 return;
             }
+            // Reserve both columns before drawing Repeat or any scrollable commands.
+            ui.set_min_width(if self.geometry_with_project_rows() {
+                self.command_menu_width()
+            } else if self.chinese { 256.0 } else { 312.0 });
             #[cfg(not(target_arch = "wasm32"))]
             if self.reference_selection().len() > 1 {
                 self.menu_item(ui, MakeGroup);
@@ -3683,8 +3739,9 @@ impl Workbench {
             };
             let search = ui
                 .horizontal(|ui| {
-                    let size = ui.available_width() - 41.0;
-                    let field = ui.add_sized(
+                    let clear = egui::Vec2::splat(36.0);
+                    let size = (ui.available_width() - ui.spacing().item_spacing.x - clear.x).max(1.);
+                    let mut field = ui.add_sized(
                         [size, 36.0],
                         chrome::dialog_input(
                             egui::TextEdit::singleline(&mut self.command_search)
@@ -3693,27 +3750,29 @@ impl Workbench {
                         ),
                     );
                     if ui
-                        .add_enabled(!self.command_search.is_empty(), egui::Button::new("×"))
+                        .add_enabled(!self.command_search.is_empty(), egui::Button::new("×").min_size(clear))
                         .on_hover_text(self.t("Clear search", "清空搜索"))
                         .clicked()
                     {
                         self.command_search.clear();
-                        self.command_choice = 0;
+                        field.mark_changed();
                         field.request_focus();
                     }
                     field
                 })
                 .inner;
-            if std::mem::take(&mut self.focus_commands) {
+            let opening = std::mem::take(&mut self.focus_commands);
+            if opening {
                 search.request_focus();
             }
-            if search.changed() {
+            let query_changed = search.changed();
+            if query_changed {
                 self.command_choice = 0;
             }
-            let query_changed = search.changed();
             let query = self.command_search.trim().to_lowercase();
             let mut candidates = Vec::new();
             let mut translated = Vec::new();
+            let mut binding = None;
             for action in actions().filter(|a| *a != Search && a.visible(self)) {
                 let (en, zh) = action.labels(self);
                 let label = self.t(en, zh);
@@ -3731,33 +3790,45 @@ impl Workbench {
                     }
                     other_language = true;
                     self.t(zh, en).to_lowercase().contains(term)
+                        || action.search_aliases().contains(term)
                 }) {
-                    let rows = if other_language { &mut translated } else { &mut candidates };
-                    rows.push((action, label, shortcut, self.enabled(action, ctx)));
+                    let row = (action, label, shortcut, self.enabled(action, ctx));
+                    if super::shortcuts::exact_shortcut(&row.2, &query) {
+                        binding = Some(action);
+                        candidates.insert(0, row);
+                    } else if other_language {
+                        translated.push(row);
+                    } else {
+                        candidates.push(row);
+                    }
                 }
             }
-            // Preserve the existing Enter target when the current language
-            // or a shortcut already matched. Keep the same visibility gates.
+            // Prefer an exact binding over substrings like the M in FORMO.
+            // Keep secondary-language matches after the localized results.
             candidates.append(&mut translated);
-            let count = candidates.iter().filter(|item| item.3).count();
+            // An unavailable binding must not redirect Enter to a different command.
+            let mut choices = candidates.iter().filter(|item| item.3 || binding == Some(item.0));
+            let count = choices.clone().count();
             self.command_choice = self.command_choice.min(count.saturating_sub(1));
             if step != 0 && count > 0 {
                 self.command_choice =
                     (self.command_choice as i32 + step).rem_euclid(count as i32) as usize;
             }
-            let choice = candidates
-                .iter()
-                .filter(|item| item.3)
-                .nth(self.command_choice)
-                .map(|item| item.0);
+            let choice = choices.nth(self.command_choice).map(|row| (row.0, row.3));
             let activate = !ime
                 && (search.has_focus() || typing && search.lost_focus())
                 && ctx.input(|input| input.key_pressed(Key::Enter));
             if activate {
-                picked = choice;
+                if let Some((action, true)) = choice {
+                    picked = Some(action);
+                } else {
+                    search.request_focus();
+                }
             }
-            let list_height =
-                chrome::menu_list_height((ctx.content_rect().height() * 0.45).min(390.0));
+            ui.add_space(6.0);
+            let list_height = chrome::menu_list_height(
+                (ctx.content_rect().height() * 0.45).min(390.0).min(chrome::dialog_body_height(ctx)),
+            );
             if candidates.is_empty() {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), list_height),
@@ -3771,27 +3842,30 @@ impl Workbench {
                 );
                 return;
             }
-            egui::ScrollArea::vertical()
+            let mut list = egui::ScrollArea::vertical()
                 .min_scrolled_height(list_height)
                 .max_height(list_height)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    chrome::menu_style(ui.style_mut());
-                    for (action, label, shortcut, enabled) in candidates {
-                        let cursor = typing && choice == Some(action);
-                        let row = chrome::menu_row(ui, label, &shortcut, cursor, enabled);
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if !enabled && matches!(action, MakeUnique | Explode) {
-                            self.explain_disabled(action, &row);
-                        }
-                        if row.gained_focus() || cursor && (step != 0 || query_changed) {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() {
-                            picked = Some(action);
-                        }
+                .auto_shrink([false, false]);
+            if opening || query_changed {
+                list = list.vertical_scroll_offset(0.);
+            }
+            list.show(ui, |ui| {
+                chrome::menu_style(ui.style_mut());
+                for (action, label, shortcut, enabled) in candidates {
+                    let cursor = typing && choice == Some((action, enabled));
+                    let row = chrome::menu_row(ui, label, &shortcut, cursor, enabled);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !enabled && matches!(action, MakeUnique | Explode) {
+                        self.explain_disabled(action, &row);
                     }
-                });
+                    if row.gained_focus() || cursor && (step != 0 || query_changed) {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() {
+                        picked = Some(action);
+                    }
+                }
+            });
         });
         if (result.should_close() && !self.command_composing) || picked.is_some() {
             self.tools_open = false;

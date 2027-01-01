@@ -28,7 +28,7 @@ enum FileEvent {
 struct Conflict {
     action: Action,
     keys: Vec<KeyboardShortcut>,
-    incumbent: Action,
+    incumbents: Vec<Action>,
 }
 
 pub(super) struct Shortcuts {
@@ -43,6 +43,14 @@ pub(super) struct Shortcuts {
     restore_all: bool,
     file_pending: bool,
     events: (mpsc::Sender<FileEvent>, mpsc::Receiver<FileEvent>),
+}
+
+// Work from the displayed bindings so alternate and custom keys work too.
+pub(super) fn exact_shortcut(bindings: &str, query: &str) -> bool {
+    !query.is_empty()
+        && bindings
+            .split(" / ")
+            .any(|key| key.eq_ignore_ascii_case(query))
 }
 
 fn defaults(action: Action) -> Vec<KeyboardShortcut> {
@@ -389,6 +397,18 @@ impl Shortcuts {
             .map_or(&[], |(_, keys)| keys.as_slice())
     }
 
+    #[cfg(test)]
+    pub(super) fn test_bindings(&mut self, action: Action, keys: &[&str]) {
+        let keys = keys.iter().map(|s| parse(s).unwrap()).collect();
+        assign(&mut self.bindings, action, keys, OperatingSystem::Windows);
+    }
+
+    pub(super) fn first_label(&self, action: Action, ctx: &Context) -> String {
+        self.keys(action)
+            .first()
+            .map_or_else(String::new, |key| ctx.format_shortcut(key))
+    }
+
     pub(super) fn label(&self, action: Action, ctx: &Context) -> String {
         self.keys(action)
             .iter()
@@ -438,6 +458,31 @@ impl Shortcuts {
         Ok(())
     }
 
+    fn conflict_for(
+        &self,
+        action: Action,
+        keys: &[KeyboardShortcut],
+        os: OperatingSystem,
+    ) -> Option<Conflict> {
+        // Restoring both defaults can displace two different commands.
+        let incumbents: Vec<_> = self
+            .bindings
+            .iter()
+            .filter(|(other, old)| {
+                *other != action
+                    && old
+                        .iter()
+                        .any(|key| keys.iter().any(|new| same(*key, *new, os)))
+            })
+            .map(|(other, _)| *other)
+            .collect();
+        (!incumbents.is_empty()).then(|| Conflict {
+            action,
+            keys: keys.to_vec(),
+            incumbents,
+        })
+    }
+
     fn set(
         &mut self,
         action: Action,
@@ -445,21 +490,13 @@ impl Shortcuts {
         os: OperatingSystem,
         replace: bool,
     ) {
-        self.conflict = None;
         self.message = None;
-        if !replace
-            && let Some((incumbent, _)) = self.bindings.iter().find(|(other, old)| {
-                *other != action
-                    && old
-                        .iter()
-                        .any(|old| keys.iter().any(|new| same(*old, *new, os)))
-            })
-        {
-            self.conflict = Some(Conflict {
-                action,
-                keys,
-                incumbent: *incumbent,
-            });
+        self.conflict = if replace {
+            None
+        } else {
+            self.conflict_for(action, &keys, os)
+        };
+        if self.conflict.is_some() {
             return;
         }
         let mut next = self.bindings.clone();
@@ -488,6 +525,11 @@ impl Workbench {
             return;
         };
         self.shortcuts.file_pending = false;
+        // A new file can change every owner named in a pending conflict.
+        // Dismiss the old proposal even on failure so the error stays visible.
+        if matches!(&event, FileEvent::Imported(Ok(Some(_)) | Err(_))) {
+            self.shortcuts.clear_capture();
+        }
         let result = match event {
             FileEvent::Imported(result) => result.and_then(|file| {
                 let Some(file) = file else { return Ok(None) };
@@ -514,6 +556,18 @@ impl Workbench {
 
     pub(super) fn capture_shortcut(&mut self, ctx: &Context) {
         if !self.shortcuts.capturing || !matches!(self.dialog, Some(Dialog::Shortcuts)) {
+            return;
+        }
+        // The editor runs later in the frame. A click back into Search can
+        // arrive in the same event batch as the first character of the query.
+        if ctx.input(|i| {
+            !i.focused
+                || i.pointer.any_pressed()
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+        }) {
+            self.shortcuts.clear_capture();
             return;
         }
         let os = ctx.os();
@@ -551,6 +605,7 @@ impl Workbench {
         let chinese = self.chinese;
         let t = |en, zh| if chinese { zh } else { en };
         ui.set_width(chrome::dialog_width(&ctx, 774.0));
+        ui.set_max_height(ctx.content_rect().height());
         ui.horizontal(|ui| {
             ui.heading(t("Keyboard Shortcuts", "键盘快捷键"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -567,6 +622,9 @@ impl Workbench {
         if std::mem::take(&mut self.shortcuts.focus_search) {
             search.request_focus();
         }
+        if self.shortcuts.capturing && search.gained_focus() {
+            self.shortcuts.clear_capture();
+        }
         let query = self.shortcuts.query.trim().to_lowercase();
         let mut rows: Vec<_> = actions::actions()
             .filter(|action| action.visible(self))
@@ -578,20 +636,30 @@ impl Workbench {
                 let haystack = format!("{en} {zh} {category} {shortcut}").to_lowercase();
                 query
                     .split_whitespace()
-                    .all(|word| haystack.contains(word))
+                    .all(|word| haystack.contains(word) || action.search_aliases().contains(word))
                     .then_some((action, label, category, shortcut))
             })
             .collect();
-        rows.sort_by_cached_key(|(_, label, _, _)| label.to_lowercase());
-        if self
-            .shortcuts
-            .selected
-            .is_none_or(|selected| !rows.iter().any(|(action, ..)| *action == selected))
+        rows.sort_by_cached_key(|(_, label, _, keys)| {
+            (!exact_shortcut(keys, &query), label.to_lowercase())
+        });
+        if search.changed()
+            && rows
+                .first()
+                .is_some_and(|row| exact_shortcut(&row.3, &query))
         {
+            self.shortcuts.selected = None;
+        }
+        let selected_row = rows
+            .iter()
+            .position(|(action, ..)| Some(*action) == self.shortcuts.selected);
+        // With no matches, an already empty selection is stable. Keep global
+        // confirmation and file feedback available across subsequent frames.
+        if selected_row.is_none() && (self.shortcuts.selected.is_some() || !rows.is_empty()) {
             self.shortcuts.selected = rows.first().map(|row| row.0);
             self.shortcuts.clear_capture();
         }
-        ui.add_space(4.0);
+        ui.add_space(8.0);
         shortcut_row(
             ui,
             [
@@ -602,32 +670,55 @@ impl Workbench {
             None,
             false,
         );
-        egui::ScrollArea::vertical()
+        // Leave space for two lines of warning and the confirmation buttons.
+        // On short screens shrink the list by whole rows, not the controls.
+        let extra = if self.shortcuts.conflict.is_some() && !self.shortcuts.restore_all {
+            100.
+        } else if self.shortcuts.restore_all || self.shortcuts.message.is_some() {
+            50.
+        } else {
+            0.
+        };
+        let visible = ((chrome::dialog_body_height(&ctx) - 176. - extra) / SHORTCUT_ROW_HEIGHT)
+            .floor()
+            .clamp(1.0, 6.0) as usize;
+        let mut list = egui::ScrollArea::vertical()
             .id_salt("shortcut_rows")
             .auto_shrink([false, false])
-            .max_height(
-                ((chrome::dialog_body_height(&ctx) - 164.0) / SHORTCUT_ROW_HEIGHT)
-                    .floor()
-                    .clamp(2.0, 6.0)
-                    * SHORTCUT_ROW_HEIGHT,
-            )
-            .show(ui, |ui| {
-                if rows.is_empty() {
-                    ui.label(
-                        RichText::new(t("No matching actions.", "没有匹配的命令。"))
-                            .color(chrome::colors(ui).muted),
-                    );
+            .min_scrolled_height(SHORTCUT_ROW_HEIGHT)
+            .max_height(visible as f32 * SHORTCUT_ROW_HEIGHT);
+        // Removing an exact shortcut match can also move the edited row.
+        // Reveal it once without undoing subsequent manual scrolling.
+        let list_id = ui.id().with("shortcut_visible_rows");
+        let layout = (visible, self.shortcuts.selected, selected_row.unwrap_or(0));
+        let (old_visible, old_action, old_row) =
+            ui.data_mut(|data| std::mem::replace(data.get_temp_mut_or(list_id, layout), layout));
+        let reordered = old_action == self.shortcuts.selected && old_row != layout.2;
+        if search.changed() || selected_row.is_none() || old_visible > visible || reordered {
+            let first = selected_row
+                .unwrap_or(0)
+                .min(rows.len().saturating_sub(visible));
+            list = list.vertical_scroll_offset(first as f32 * SHORTCUT_ROW_HEIGHT);
+        }
+        list.show(ui, |ui| {
+            if rows.is_empty() {
+                ui.label(
+                    RichText::new(t("No matching actions.", "没有匹配的命令。"))
+                        .color(chrome::colors(ui).muted),
+                );
+            }
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (action, label, category, shortcut) in rows {
+                let selected = self.shortcuts.selected == Some(action);
+                if shortcut_row(ui, [label, category, &shortcut], Some(action), selected) {
+                    self.shortcuts.selected = Some(action);
+                    self.shortcuts.clear_capture();
                 }
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for (action, label, category, shortcut) in rows {
-                    let selected = self.shortcuts.selected == Some(action);
-                    if shortcut_row(ui, [label, category, &shortcut], Some(action), selected) {
-                        self.shortcuts.selected = Some(action);
-                        self.shortcuts.clear_capture();
-                    }
-                }
-            });
-        ui.add_space(12.);
+            }
+        });
+        ui.add_space(16.);
+        ui.spacing_mut().interact_size.y = 40.;
+        let key_width = (ui.available_width() - 360.).clamp(145., 168.);
         let selected = self.shortcuts.selected;
         ui.add_enabled_ui(selected.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -646,7 +737,7 @@ impl Workbench {
                     }
                 };
                 if ui
-                    .add(egui::Button::new(label).min_size(Vec2::new(145.0, 36.0)))
+                    .add(egui::Button::new(label).min_size(Vec2::new(key_width, 40.)))
                     .clicked()
                 {
                     self.shortcuts.clear_capture();
@@ -671,14 +762,34 @@ impl Workbench {
                 }
             });
         });
-        if let Some(conflict) = &self.shortcuts.conflict {
-            let label = conflict.incumbent.label(self);
+        // Only offer one decision at a time. Cancelling a reset reveals
+        // the original conflict without changing the shortcut.
+        if self.shortcuts.restore_all {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("Restore all factory shortcuts?", "恢复全部出厂快捷键？"));
+                if ui.button(t("Restore all", "全部恢复")).clicked() {
+                    self.shortcuts.clear_capture();
+                    if let Err(error) = self.shortcuts.save(factory_bindings()) {
+                        self.shortcuts.message = Some((error, true));
+                    }
+                }
+                if ui.button(t("Cancel", "取消")).clicked() {
+                    self.shortcuts.restore_all = false;
+                }
+            });
+        } else if let Some(conflict) = &self.shortcuts.conflict {
+            let names: Vec<_> = conflict
+                .incumbents
+                .iter()
+                .map(|other| other.label(self))
+                .collect();
             let message = if chinese {
-                format!("此快捷键已分配给「{label}」。")
+                format!("快捷键已分配给「{}」。", names.join("」、「"))
             } else {
-                format!("This shortcut is assigned to {label}.")
+                format!("Already assigned to {}.", names.join(", "))
             };
-            ui.label(RichText::new(message).color(chrome::colors(ui).warning));
+            let warning = RichText::new(message).color(chrome::colors(ui).warning);
+            ui.add(egui::Label::new(warning).wrap());
             ui.horizontal(|ui| {
                 if ui.button(t("Replace assignment", "替换分配")).clicked()
                     && let Some(conflict) = self.shortcuts.conflict.take()
@@ -700,21 +811,14 @@ impl Workbench {
             };
             ui.label(RichText::new(message).color(color));
         }
-        if self.shortcuts.restore_all {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(t("Restore all factory shortcuts?", "恢复全部出厂快捷键？"));
-                if ui.button(t("Restore all", "全部恢复")).clicked() {
-                    self.shortcuts.clear_capture();
-                    if let Err(error) = self.shortcuts.save(factory_bindings()) {
-                        self.shortcuts.message = Some((error, true));
-                    }
-                }
-                if ui.button(t("Cancel", "取消")).clicked() {
-                    self.shortcuts.restore_all = false;
-                }
-            });
-        }
-        ui.add_space(18.);
+        // Separate operations on this binding from import, export and reset.
+        ui.add_space(10.);
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            ui.next_widget_position().y,
+            (1.0_f32, chrome::colors(ui).line),
+        );
+        ui.add_space(20.);
         ui.horizontal(|ui| {
             let busy = self.shortcuts.file_pending;
             if ui
@@ -755,20 +859,21 @@ impl Workbench {
                 self.shortcuts.restore_all = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                *finished |= ui
-                    .add(chrome::dialog_primary(t("Done", "完成")))
-                    .clicked();
+                *finished |= ui.add(chrome::dialog_primary(t("Done", "完成"))).clicked();
             });
         });
     }
 }
 
-const SHORTCUT_ROW_HEIGHT: f32 = 44.;
+const SHORTCUT_ROW_HEIGHT: f32 = 46.;
 
 fn shortcut_row(ui: &mut Ui, labels: [&str; 3], action: Option<Action>, selected: bool) -> bool {
     let header = action.is_none();
+    // Reserve the same gutter for the header and the rows, even after a
+    // search hides the floating scrollbar.
+    let width = (ui.available_width() - 14.).max(1.);
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), if header { 32.0 } else { SHORTCUT_ROW_HEIGHT }),
+        Vec2::new(width, if header { 36. } else { SHORTCUT_ROW_HEIGHT }),
         if header {
             egui::Sense::hover()
         } else {
@@ -783,6 +888,10 @@ fn shortcut_row(ui: &mut Ui, labels: [&str; 3], action: Option<Action>, selected
             labels.join(" "),
         )
     });
+    chrome::reveal_on_focus(ui, &response);
+    if !ui.is_rect_visible(rect) {
+        return response.clicked();
+    }
     let painter = ui.painter();
     if header {
         painter.hline(
@@ -799,17 +908,22 @@ fn shortcut_row(ui: &mut Ui, labels: [&str; 3], action: Option<Action>, selected
     } else {
         (chrome::colors(ui).ink, 16.0)
     };
+    let mut elided = false;
     for (index, label) in labels.into_iter().enumerate() {
         let cell = egui::Rect::from_x_y_ranges(columns[index]..=columns[index + 1], rect.y_range());
-        painter
-            .with_clip_rect(cell.shrink2(Vec2::new(2.0, 0.0)))
-            .text(
-                cell.left_center() + Vec2::new(12.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                label,
-                egui::FontId::proportional(size),
-                color,
-            );
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            label.to_owned(),
+            egui::FontId::proportional(size),
+            color,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width((cell.width() - 24.).max(1.));
+        let text = painter.layout_job(job);
+        elided |= text.elided;
+        let at = cell.left_center() + Vec2::new(12., -text.size().y * 0.5);
+        painter.with_clip_rect(cell).galley(at, text, color);
+    }
+    if elided {
+        return response.on_hover_text(labels.join(" · ")).clicked();
     }
     response.clicked()
 }
@@ -820,6 +934,551 @@ mod tests {
     use crate::app::Tool;
     use crate::viewport::CubeFace;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_clearing_exact_match_reveals_the_reordered_row_once() {
+        use egui::scroll_area::State;
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.native = Some(Default::default());
+        app.chinese = false;
+        app.shortcuts.bindings = factory_bindings();
+        app.shortcuts.open();
+        app.shortcuts.query = "m".into();
+        let target = Action::Tool(Tool::Move);
+        let draw = |app: &mut Workbench, scroll_to_top: bool| {
+            let mut offset = 0.;
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let id = ui.make_persistent_id(egui::Id::new("shortcut_rows"));
+                    if scroll_to_top {
+                        let mut state = State::load(ctx, id).unwrap();
+                        state.offset.y = 0.;
+                        state.store(ctx, id);
+                    }
+                    app.shortcut_editor(ui, &mut false);
+                    offset = State::load(ctx, id).unwrap().offset.y;
+                });
+            });
+            assert_eq!(app.shortcuts.selected, Some(target));
+            let visible = out.shapes.iter().any(|item| {
+                matches!(&item.shape, egui::Shape::Text(t) if t.galley.text() == "Move"
+                    && item.clip_rect.contains_rect(t.visual_bounding_rect()))
+            });
+            (offset, visible)
+        };
+        assert_eq!(draw(&mut app, false), (0., true));
+        // Clearing M leaves a name match, now below the first page of results.
+        app.shortcuts.test_bindings(target, &[]);
+        let (offset, visible) = draw(&mut app, false);
+        assert!(offset > 0. && visible, "Move is off-screen at {offset}");
+        assert_eq!(draw(&mut app, true), (0., false));
+        assert_eq!(draw(&mut app, false), (0., false));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_quick_click_starts_recording_in_the_workbench() {
+        use eframe::App;
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.chinese = false;
+        app.shortcuts.bindings = factory_bindings();
+        app.run(&ctx, Action::Shortcuts);
+        app.shortcuts.query = "Move".into();
+        app.shortcuts.selected = Some(Action::Tool(Tool::Move));
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut draw = |app: &mut Workbench, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1600., 960.) / ctx.zoom_factor(),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| app.update(ctx, &mut frame))
+        };
+        for _ in 0..3 {
+            draw(&mut app, vec![]);
+        }
+        // The recording button follows the list and the main workbench.
+        let output = draw(&mut app, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == "M" => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(
+            &mut app,
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+        );
+        assert!(app.shortcuts.capturing);
+        assert_eq!(app.shortcuts.bindings, factory_bindings());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_empty_search_keeps_global_confirmation_and_file_feedback() {
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.chinese = false;
+        app.shortcuts.open();
+        app.shortcuts.query = "no_such_command".into();
+        let draw = |app: &mut Workbench| {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.shortcut_editor(ui, &mut false));
+            })
+        };
+        let visible = |out: &egui::FullOutput, label: &str| {
+            out.shapes
+                .iter()
+                .any(|item| matches!(&item.shape, egui::Shape::Text(t) if t.galley.text() == label))
+        };
+        draw(&mut app);
+        assert!(app.shortcuts.selected.is_none());
+        app.shortcuts.restore_all = true;
+        assert!(visible(&draw(&mut app), "Restore all factory shortcuts?"));
+        app.shortcuts.restore_all = false;
+        app.shortcuts.receive_file(&ctx)(FileEvent::Imported(Err("Import failed".into())));
+        app.poll_shortcuts(&ctx);
+        assert!(visible(&draw(&mut app), "Import failed"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_import_retires_pending_reassignment_before_processing_the_file() {
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.shortcuts.bindings = factory_bindings();
+        let key = parse("M").unwrap();
+        app.shortcuts.conflict = app
+            .shortcuts
+            .conflict_for(Action::FitModel, &[key], ctx.os());
+        assert!(app.shortcuts.conflict.is_some());
+        // Cancel keeps the original proposal. Choosing a file starts a new
+        // operation. Invalid JSON exercises the error path without writing settings.
+        app.shortcuts.receive_file(&ctx)(FileEvent::Imported(Ok(None)));
+        app.poll_shortcuts(&ctx);
+        assert!(app.shortcuts.conflict.is_some());
+        let file = api::PickedFile {
+            name: "shortcuts.json".into(),
+            bytes: b"invalid".to_vec(),
+            path: None,
+        };
+        app.shortcuts.receive_file(&ctx)(FileEvent::Imported(Ok(Some(file))));
+        app.poll_shortcuts(&ctx);
+        assert!(app.shortcuts.conflict.is_none());
+        assert!(matches!(app.shortcuts.message, Some((_, true))));
+        assert_eq!(app.shortcuts.bindings, factory_bindings());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_search_click_stops_recording_before_the_next_key() {
+        use egui::{Event, PointerButton};
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.chinese = false;
+        app.dialog = Some(Dialog::Shortcuts);
+        app.shortcuts.bindings = factory_bindings();
+        let before = app.shortcuts.bindings.clone();
+        let frame = |app: &mut Workbench, events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.capture_shortcut(ctx);
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| app.shortcut_editor(ui, &mut false));
+                },
+            )
+        };
+        for same_frame in [false, true] {
+            app.shortcuts.open();
+            frame(&mut app, vec![]);
+            let output = frame(&mut app, vec![]);
+            // The key on the recording button comes after the list's binding.
+            let click = |label: &str| {
+                let pos = output
+                    .shapes
+                    .iter()
+                    .rev()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.pos + t.galley.size() * 0.5)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                let button = |pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                vec![Event::PointerMoved(pos), button(true), button(false)]
+            };
+            let target = app.shortcuts.selected.unwrap();
+            assert_ne!(target, Action::Tool(Tool::Move));
+            let binding = app.shortcuts.label(target, &ctx);
+            frame(&mut app, click(&binding));
+            assert!(app.shortcuts.capturing);
+            let mut events = click("Search actions or keys…");
+            if !same_frame {
+                frame(&mut app, std::mem::take(&mut events));
+            }
+            events.extend([
+                Event::Key {
+                    key: Key::M,
+                    physical_key: Some(Key::M),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::Text("m".into()),
+            ]);
+            frame(&mut app, events);
+            assert!(!app.shortcuts.capturing && app.shortcuts.conflict.is_none());
+            assert_eq!(app.shortcuts.bindings, before);
+            assert_eq!(app.shortcuts.query, "m");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_restore_shows_both_displaced_commands_before_reassignment() {
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        let os = OperatingSystem::Windows;
+        let target = Action::FitModel;
+        let keys = defaults(target);
+        let owners = [Action::ImportImage, Action::RecoverProjects];
+        app.shortcuts.bindings = factory_bindings();
+        for (owner, key) in owners.into_iter().zip(&keys) {
+            assign(&mut app.shortcuts.bindings, owner, vec![*key], os);
+        }
+        let before = app.shortcuts.bindings.clone();
+        let narrow = Vec2::new(580., 720.);
+        let compact = Vec2::new(700., 500.);
+        for (size, chinese) in [
+            (narrow, false),
+            (narrow, true),
+            (compact, false),
+            (compact, true),
+        ] {
+            app.chinese = chinese;
+            app.shortcuts.open();
+            app.shortcuts.selected = Some(target);
+            app.shortcuts.query = target.label(&app).into();
+            app.shortcuts.conflict = app.shortcuts.conflict_for(target, &keys, os);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let draw = |app: &mut Workbench| {
+                let mut frame = egui::FullOutput::default();
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    };
+                    frame = ctx.run(input, |ctx| {
+                        chrome::modal(ctx, "shortcuts", |ui| app.shortcut_editor(ui, &mut false));
+                    });
+                }
+                frame
+            };
+            let frame = draw(&mut app);
+            assert!(
+                frame.shapes.iter().any(|s| {
+                    let egui::Shape::Text(text) = &s.shape else {
+                        return false;
+                    };
+                    let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                    owners
+                        .iter()
+                        .all(|a| text.galley.text().contains(a.label(&app)))
+                        && !text.galley.elided
+                        && screen.intersect(s.clip_rect).contains_rect(rect)
+                }),
+                "incomplete conflict warning at {size:?}, chinese = {chinese}"
+            );
+            for label in [
+                target.label(&app),
+                app.t("Replace assignment", "替换分配"),
+                app.t("Done", "完成"),
+            ] {
+                assert!(frame.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(text)
+                        if text.galley.text() == label && !text.galley.elided
+                        && screen.intersect(s.clip_rect).contains_rect(egui::Rect::from_min_size(text.pos, text.galley.size())))
+                }), "missing or clipped {label} at {size:?}");
+            }
+            app.shortcuts.restore_all = true;
+            let restore = draw(&mut app);
+            let visible = |out: &egui::FullOutput, label: &str| {
+                out.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label
+                    && !text.galley.elided && screen.intersect(s.clip_rect)
+                        .contains_rect(text.visual_bounding_rect()))
+                })
+            };
+            for label in [
+                app.t("Restore all factory shortcuts?", "恢复全部出厂快捷键？"),
+                app.t("Cancel", "取消"),
+                app.t("Done", "完成"),
+            ] {
+                assert!(visible(&restore, label), "clipped {label} at {size:?}");
+            }
+            let replace = app.t("Replace assignment", "替换分配");
+            assert!(
+                !visible(&restore, replace),
+                "two simultaneous confirmation prompts"
+            );
+            app.shortcuts.restore_all = false;
+            assert!(visible(&draw(&mut app), replace));
+            app.shortcuts.clear_capture();
+            assert!(app.shortcuts.conflict.is_none());
+            assert_eq!(app.shortcuts.bindings, before);
+        }
+        // Exercise replacement in memory only, without writing user preferences.
+        let pending = app.shortcuts.conflict_for(target, &keys, os).unwrap();
+        assign(
+            &mut app.shortcuts.bindings,
+            pending.action,
+            pending.keys,
+            os,
+        );
+        assert_eq!(app.shortcuts.keys(target), keys.as_slice());
+        assert!(
+            owners
+                .iter()
+                .all(|owner| app.shortcuts.keys(*owner).is_empty())
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_search_and_reopen_reveal_the_action_being_edited() {
+        use egui::scroll_area::State;
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.chinese = false;
+        let frame = |app: &mut Workbench, events, scrolled| {
+            let mut offset = 0.;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let id = ui.make_persistent_id(egui::Id::new("shortcut_rows"));
+                        if scrolled {
+                            let mut state = State::load(ctx, id).unwrap();
+                            state.offset.y = 8. * SHORTCUT_ROW_HEIGHT;
+                            state.store(ctx, id);
+                        }
+                        app.shortcut_editor(ui, &mut false);
+                        offset = State::load(ctx, id).unwrap().offset.y;
+                    });
+                },
+            );
+            offset
+        };
+        app.shortcuts.open();
+        frame(&mut app, vec![], false);
+        let initial = app.shortcuts.selected.unwrap();
+        let query = initial.category(&app).to_owned();
+        assert!(frame(&mut app, vec![], true) > 0.);
+        assert_eq!(
+            frame(&mut app, vec![egui::Event::Text(query.clone())], false),
+            0.
+        );
+        assert_eq!(app.shortcuts.query, query);
+        assert_eq!(app.shortcuts.selected, Some(initial));
+        assert!(frame(&mut app, vec![], true) > 0.);
+        app.shortcuts.open();
+        assert_eq!(frame(&mut app, vec![], false), 0.);
+        assert_eq!(app.shortcuts.selected, Some(initial));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shortcut_search_uses_custom_and_secondary_bindings_in_both_dialogs() {
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        let projects = crate::native::Projects::default();
+        let scene = projects.run(crate::native::Job::New).unwrap();
+        app.native = Some(projects);
+        app.apply_snapshot(scene, crate::app::Update::Opened, None);
+        let tool = Action::Tool(Tool::Rectangle);
+        assert!(app.enabled(tool, &ctx));
+        let keys = [Key::R, Key::M].map(|key| KeyboardShortcut::new(Modifiers::NONE, key));
+        assign(&mut app.shortcuts.bindings, tool, keys.into(), ctx.os());
+        for chinese in [false, true] {
+            app.chinese = chinese;
+            app.shortcuts.open();
+            for events in [vec![], vec![egui::Event::Text("m".into())]] {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            app.shortcut_editor(ui, &mut false);
+                        });
+                    },
+                );
+            }
+            assert_eq!(app.shortcuts.selected, Some(tool));
+            app.run(&ctx, Action::Tool(Tool::Select));
+            app.run(&ctx, Action::Search);
+            for events in [
+                vec![],
+                vec![egui::Event::Text("m".into())],
+                vec![egui::Event::Key {
+                    key: Key::Enter,
+                    physical_key: Some(Key::Enter),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            ] {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.search_commands(ctx);
+                    },
+                );
+            }
+            assert_eq!(app.tool, Tool::Rectangle);
+        }
+    }
+
+    #[test]
+    fn shortcut_keyboard_focus_reveals_the_row_before_enter() {
+        let ctx = Context::default();
+        let mut time = 0.;
+        let mut frame = |key: Option<Key>| {
+            time += 0.25;
+            let mut activated = None;
+            let mut offset = 0.;
+            let mut input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            if let Some(key) = key {
+                input
+                    .events
+                    .extend([true, false].map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }));
+            }
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let scroll = egui::ScrollArea::vertical()
+                        .max_height(2. * SHORTCUT_ROW_HEIGHT)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            for i in 0..5 {
+                                if shortcut_row(
+                                    ui,
+                                    ["Move", "Tools", "M"],
+                                    Some(Action::Tool(Tool::Move)),
+                                    false,
+                                ) {
+                                    activated = Some(i);
+                                }
+                            }
+                        });
+                    offset = scroll.state.offset.y;
+                });
+            });
+            (offset, activated)
+        };
+        frame(None);
+        // Tab into the scroll area and through the first three actions.
+        for _ in 0..4 {
+            frame(Some(Key::Tab));
+        }
+        frame(None);
+        let offset = frame(None).0;
+        assert_eq!(frame(Some(Key::Enter)).1, Some(2));
+        assert!(
+            offset >= SHORTCUT_ROW_HEIGHT - 1.,
+            "row 3 is clipped at {offset}"
+        );
+    }
+
+    #[test]
+    fn shortcut_cells_elide_long_names_and_bindings_inside_their_columns() {
+        let ctx = Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(404., 240.),
+            )),
+            ..Default::default()
+        };
+        let frame = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                shortcut_row(
+                    ui,
+                    [
+                        "Select all connected geometry",
+                        "Edit",
+                        "Ctrl+Shift+M / Alt+M",
+                    ],
+                    Some(Action::Tool(Tool::Move)),
+                    false,
+                );
+            });
+        });
+        let mut count = 0;
+        for s in frame.shapes {
+            if let egui::Shape::Text(text) = s.shape
+                && text.galley.elided
+            {
+                assert_eq!(text.galley.rows.len(), 1);
+                assert!(
+                    s.clip_rect
+                        .contains_rect(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                );
+                count += 1;
+            }
+        }
+        assert_eq!(count, 2);
+    }
+
     #[test]
     fn qt_tool_and_view_keys_are_unambiguous() {
         let bindings = factory_bindings();
@@ -828,8 +1487,12 @@ mod tests {
         let plain = Modifiers::NONE;
         let check = |mods, key, expected| {
             let shortcut = KeyboardShortcut::new(mods, key);
-            let actions: Vec<_> = bindings.iter()
-                .filter(|(_, keys)| keys.iter().any(|k| same(*k, shortcut, OperatingSystem::Windows)))
+            let actions: Vec<_> = bindings
+                .iter()
+                .filter(|(_, keys)| {
+                    keys.iter()
+                        .any(|k| same(*k, shortcut, OperatingSystem::Windows))
+                })
                 .map(|(action, _)| *action)
                 .collect();
             assert_eq!(actions, [expected], "{}", portable(shortcut));

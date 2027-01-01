@@ -315,6 +315,7 @@ pub struct Workbench {
     edit_path: Vec<String>,
     edit_instances: Option<usize>,
     group_click: Option<(String, egui::Pos2, f64)>,
+    deferred_hover: Option<egui::Pos2>,
     can_undo: bool,
     can_unhide_last: bool,
     can_unhide_all: bool,
@@ -622,6 +623,7 @@ impl Workbench {
             edit_path: Vec::new(),
             edit_instances: None,
             group_click: None,
+            deferred_hover: None,
             part_selection: None,
             selected_guides: Default::default(),
             can_undo: false,
@@ -2747,15 +2749,22 @@ impl Workbench {
         }
     }
 
+    fn end_selection_clicks(&mut self) {
+        self.group_click = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.annotations.end_selection_clicks();
+            if let Some(parts) = self.part_selection.as_mut().filter(|p| p.clicks != 0) {
+                std::sync::Arc::make_mut(parts).clicks = 0;
+            }
+        }
+    }
+
     fn set_tool(&mut self, tool: Tool) {
         #[cfg(not(target_arch = "wasm32"))]
         { self.rotating_from_move = false; }
-        // Keep the picked parts as tool input, but a tool activation ends
-        // the prior sequence of single, double and triple selection clicks.
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(parts) = self.part_selection.as_mut().filter(|p| p.clicks != 0) {
-            std::sync::Arc::make_mut(parts).clicks = 0;
-        }
+        // Keep the picked parts as tool input, but end the selection click sequence.
+        self.end_selection_clicks();
         self.confirmed_value = None;
         self.pending_value = None;
         self.last_drawing = None;
@@ -2820,7 +2829,6 @@ impl Workbench {
             self.start_bevel();
         }
         self.delivery.notice = None;
-        self.group_click = None;
         self.gesture = Gesture::default();
         self.error = None;
         self.control_tap = Default::default();
@@ -3409,7 +3417,12 @@ impl Workbench {
         self.command(ctx, command, Update::Context(api::AfterScope::None));
     }
 
-    fn double_click_group(&mut self, ctx: &Context, id: Option<&str>) -> bool {
+    fn double_click_group_at(
+        &mut self,
+        ctx: &Context,
+        id: Option<&str>,
+        point: Option<egui::Pos2>,
+    ) -> bool {
         let previous = self.group_click.take();
         if self.is_native() && !id.is_some_and(|id| self.can_enter_native(id)) {
             return false;
@@ -3421,10 +3434,10 @@ impl Workbench {
         }) else {
             return false;
         };
-        let (Some(point), time) = ctx.input(|input| (input.pointer.interact_pos(), input.time))
-        else {
+        let Some(point) = point else {
             return false;
         };
+        let time = ctx.input(|input| input.time);
         let (delay, distance) = ctx.options(|options| {
             (
                 options.input_options.max_double_click_delay,
@@ -4150,19 +4163,16 @@ impl Workbench {
                         d.insert_temp(egui::Id::new("qa-confirmed-value"), shown);
                     });
                     let tape_control = self.tool == Tool::Tape && !active;
-                    let controls_width = if let Some((label, _)) = &value {
-                        ui.painter()
-                            .layout_no_wrap((*label).to_owned(), FontId::proportional(16.0), chrome::colors(ui).muted)
-                            .size()
-                            .x
-                            + 199.0
-                            + if tape_control { 152. } else { 0. }
-                            + 3.0 * ui.spacing().item_spacing.x
-                    } else if self.tool == Tool::Tape {
-                        152.0
-                    } else {
-                        0.0
-                    };
+                    // Reserve the measurement field and Apply together. A changing
+                    // hint, unit or translated label must not move the click target.
+                    let gap = ui.spacing().item_spacing.x;
+                    let value_width = (ui.available_width() * 0.26).round().clamp(196., 300.);
+                    let controls_width = value.as_ref().map_or(0., |(label, _)| {
+                        let label_width = ui.painter()
+                            .layout_no_wrap((*label).to_owned(), FontId::proportional(16.), chrome::colors(ui).muted)
+                            .size().x;
+                        label_width + gap + value_width
+                    }) + if tape_control { 152. } else { 0. };
                     let hint = if let Some(status) =
                         self.export_status().or_else(|| self.import_status(ctx))
                     {
@@ -4192,7 +4202,7 @@ impl Workbench {
                             self.north_hint()
                         } else {
                             let mut hint = self
-                                .tool_hint(chrome::narrow_workspace(chrome::layout_width(ctx)));
+                                .tool_hint(ctx, chrome::narrow_workspace(chrome::layout_width(ctx)));
                             if self.is_native()
                                 && self.tool == Tool::Select
                                 && matches!(self.gesture, Gesture::Idle)
@@ -4228,18 +4238,18 @@ impl Workbench {
                         .error
                         .as_ref()
                         .map_or((hint.as_str(), chrome::colors(ui).ink), |error| (error.as_str(), chrome::colors(ui).error));
-                    let hint_width =
-                        (ui.available_width() - controls_width - ui.spacing().item_spacing.x)
-                            .max(0.0);
+                    let hint_width = (ui.available_width() - controls_width - gap).max(0.);
                     ui.allocate_ui_with_layout(
                         Vec2::new(hint_width, 34.0),
                         Layout::left_to_right(Align::Center),
                         |ui| {
+                            // allocate_ui_with_layout otherwise shrinks to short hints.
+                            // Label already shows the complete text when truncated.
+                            ui.set_min_width(hint_width);
                             ui.add(
                                 egui::Label::new(RichText::new(text).size(16.0).color(color))
                                     .truncate(),
-                            )
-                            .on_hover_text(text)
+                            );
                         },
                     );
                     if let Some((label, placeholder)) = value {
@@ -4247,8 +4257,7 @@ impl Workbench {
                             self.value_control(ui, label, &placeholder);
                         } else {
                             ui.label(RichText::new(label).size(16.).color(chrome::colors(ui).muted));
-                            ui.add_sized([185., 34.], egui::Label::new(&placeholder).truncate())
-                                .on_hover_text(placeholder);
+                            ui.add_sized([value_width, 34.], egui::Label::new(&placeholder).truncate());
                         }
                     }
                     if tape_control {
@@ -4301,7 +4310,15 @@ impl Workbench {
                                 tool.icon(),
                                 rail.labels.then(|| (label, FontId::proportional(18.0))),
                             );
-                            let hint = self.shortcuts.label(Action::Tool(tool), ui.ctx());
+                            let keys = self.shortcuts.label(Action::Tool(tool), ui.ctx());
+                            // Several tools share artwork and some have no shortcut.
+                            let hint = if keys.is_empty() {
+                                label.to_owned()
+                            } else if rail.labels {
+                                keys
+                            } else {
+                                format!("{label}  ·  {keys}")
+                            };
                             if chrome::sidebar_hint(response, hint, !rail.labels).clicked() {
                                 self.run(ctx, Action::Tool(tool));
                             }
@@ -4505,6 +4522,10 @@ impl Workbench {
         if let Some(image) = self.icons.image(icon, 36.0) {
             image.paint_at(ui, Rect::from_center_size(center, Vec2::splat(36.0)));
         }
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(format!("qa-command-{icon}")), response.rect.center())
+        });
         let mark = response.rect.right_center() - Vec2::X * 8.5;
         ui.painter().add(egui::Shape::convex_polygon(
             vec![mark + Vec2::new(-4.0, -2.0), mark + Vec2::new(4.0, -2.0), mark + Vec2::new(0.0, 3.0)],
@@ -4798,7 +4819,14 @@ impl Workbench {
         {
             return;
         }
+        // egui releases focus before dispatching Escape. A pending measurement
+        // gets the first Escape so the user can retry from the same pick.
         let editing_text = drafting::cancelling_field(ctx)
+            || (self.is_native()
+                && self.tool != Tool::Zoom
+                && !self.value_text.is_empty()
+                && ctx.input(|i| i.key_pressed(Key::Escape))
+                && ctx.memory(|m| m.had_focus_last_frame(Self::value_field_id())))
             || ctx
                 .memory(|memory| memory.focused())
                 .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
@@ -4815,6 +4843,7 @@ impl Workbench {
                 && !self.busy && !egui::Popup::is_any_open(ctx),
         );
         if !uninterrupted {
+            self.end_selection_clicks();
             self.paint_sample_press = false;
             self.control_tap.consume_hold(ctx.input(|i| i.modifiers.ctrl));
             return;
@@ -5080,8 +5109,47 @@ impl Workbench {
             if popup_open && input.key_pressed(Key::Escape) {
                 return None;
             }
+            if self.tool == Tool::Select
+                && (input.pointer.primary_pressed() || self.viewport.has_model_press())
+                && let Some(escape) = input.events.iter().position(|e| matches!(e,
+                    egui::Event::Key { key: Key::Escape, pressed: true, modifiers, .. }
+                        if modifiers.matches_logically(egui::Modifiers::NONE)))
+            {
+                let fresh = input.events[..escape].iter().rev().find_map(|e| match e {
+                    egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. } => Some(*pressed),
+                    _ => None,
+                }) == Some(true);
+                let placing = self.placement_tool().is_some() || self.precise_scale_viewport_tool().is_some()
+                    || self.solid_viewport_tool().is_some() || self.texture_position.open()
+                    || self.follow_me.is_some();
+                #[cfg(not(target_arch = "wasm32"))]
+                let placing = placing || self.walkthrough.open() || self.tracing_path()
+                    || self.terrain_viewport_tool().is_some();
+                if placing && (fresh || self.viewport.has_model_press()) {
+                    // Don't let a canceled placement start an ordinary selection.
+                    // The tool itself is canceled by the normal Escape path below.
+                    if fresh {
+                        input.events.retain(|e| !matches!(e, egui::Event::PointerButton {
+                            button: egui::PointerButton::Primary, pressed: true, ..
+                        }));
+                    }
+                    self.viewport.consume_model_press();
+                } else if fresh {
+                    // The owning viewport will consume Escape after hit-testing.
+                    self.end_selection_clicks();
+                    return None;
+                }
+            }
             if input.consume_key(egui::Modifiers::NONE, Key::Escape) {
                 if self.cancel_divider_drag() {
+                    return None;
+                }
+                if self.tool == Tool::Select
+                    && (input.pointer.primary_down() || input.pointer.primary_released())
+                    && !input.pointer.middle_down()
+                    && self.viewport.cancel_selection_box()
+                {
+                    self.end_selection_clicks();
                     return None;
                 }
                 self.confirmed_value = None;
@@ -5700,6 +5768,81 @@ fn scene_strip_reserves_both_controls_and_keeps_the_last_scene_visible() {
 }
 
 impl eframe::App for Workbench {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        use egui::Event::{
+            PointerButton as Button, PointerGone, PointerMoved, Touch, WindowFocused,
+        };
+        use egui::PointerButton::Primary;
+
+        // egui hit-tests a whole input batch at its final pointer position. A
+        // complete click and a later hover can otherwise trigger different
+        // controls. Deliver the hover on the next frame unless superseded.
+        let hover = self.deferred_hover.take();
+        if !raw.focused
+            || raw
+                .events
+                .iter()
+                .any(|e| matches!(e, PointerGone | WindowFocused(false) | Touch { .. }))
+        {
+            return;
+        }
+        if let Some(pos) = hover
+            && !raw
+                .events
+                .iter()
+                .any(|e| matches!(e, PointerMoved(_) | Button { .. }))
+        {
+            raw.events.insert(0, PointerMoved(pos));
+        }
+
+        // Leave drags, held buttons and chords on the normal capture path.
+        let mut buttons = raw
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| match event {
+                Button {
+                    button,
+                    pressed,
+                    pos,
+                    ..
+                } => Some((i, *button, *pressed, *pos)),
+                _ => None,
+            });
+        let Some((down, Primary, true, start)) = buttons.next() else {
+            return;
+        };
+        let Some((up, Primary, false, end)) = buttons.next() else {
+            return;
+        };
+        if up + 1 == raw.events.len()
+            || buttons.next().is_some()
+            || ctx.input(|i| i.pointer.any_down())
+        {
+            return;
+        }
+        let limit = ctx.options(|o| o.input_options.max_click_dist);
+        if start.distance(end) > limit
+            || raw.events[down + 1..up]
+                .iter()
+                .any(|e| matches!(e, PointerMoved(pos) if start.distance(*pos) > limit))
+        {
+            return;
+        }
+        let mut released = false;
+        raw.events.retain(|event| {
+            released |= matches!(event, Button { pressed: false, .. });
+            if released && let PointerMoved(pos) = event {
+                self.deferred_hover = Some(*pos);
+                return false;
+            }
+            true
+        });
+        if self.deferred_hover.is_some() {
+            ctx.request_repaint();
+        }
+    }
+
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
@@ -5877,7 +6020,6 @@ impl eframe::App for Workbench {
         }
         self.about_dialog(ctx);
         self.poll_bevel(ctx);
-        self.capture_shortcut(ctx);
         self.annotation_dialog(ctx);
         self.drafting_dialog(ctx);
         self.styles_dialog(ctx);

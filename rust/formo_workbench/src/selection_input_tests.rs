@@ -49,6 +49,24 @@ mod soften_faces;
 mod show_edge;
 #[path = "selection_input_tests/selection_feedback.rs"]
 mod selection_feedback;
+#[path = "selection_input_tests/drawing_escape.rs"]
+mod drawing_escape;
+#[path = "selection_input_tests/navigation_release.rs"]
+mod navigation_release;
+#[path = "selection_input_tests/selection_cancel.rs"]
+mod selection_cancel;
+#[path = "selection_input_tests/status_layout.rs"]
+mod status_layout;
+#[path = "selection_input_tests/panel_layout.rs"]
+mod panel_layout;
+#[path = "selection_input_tests/menu_spacing.rs"]
+mod menu_spacing;
+#[path = "selection_input_tests/annotation_spacing.rs"]
+mod annotation_spacing;
+#[path = "selection_input_tests/move_fields_layout.rs"]
+mod move_fields_layout;
+#[path = "selection_input_tests/layer_layout.rs"]
+mod layer_layout;
 #[path = "selection_input_tests/cut_covered_corners.rs"]
 mod cut_covered_corners;
 #[path = "selection_input_tests/rotated_values.rs"]
@@ -182,17 +200,19 @@ impl InputTest {
         modifiers: Modifiers,
     ) -> egui::FullOutput {
         self.time += 0.06;
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(920., 650.),
+            )),
+            events,
+            modifiers,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        eframe::App::raw_input_hook(&mut self.app, &self.ctx, &mut input);
         let output = self.ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(920., 650.),
-                )),
-                events,
-                modifiers,
-                time: Some(self.time),
-                ..Default::default()
-            },
+            input,
             |ctx| {
                 self.app.keyboard(ctx);
                 self.app.status(ctx);
@@ -2415,7 +2435,7 @@ fn retype_line_division_uses_the_original_sheet_and_one_undo() {
         assert_eq!(t.edges().len(), count + 3);
         for (chinese, hint) in [(true, "分割线"), (false, "division")] {
             t.app.chinese = chinese;
-            assert!(t.app.tool_hint(false).contains(hint));
+            assert!(t.app.tool_hint(&t.ctx, false).contains(hint));
         }
         for (value, x) in [("500mm;2m;0", 1.5), ("-250mm;2m;0", 0.75)] {
             t.enter(value);
@@ -3240,7 +3260,7 @@ fn arc_round_again_after_reopen_preserves_the_first_curve_in_both_directions() {
         );
         t.click(b[0], b[1]);
         assert_eq!(t.app.value_label().unwrap().0, t.app.t("Radius", "半径"));
-        assert!(t.app.tool_hint(false).contains(t.app.t("original arc", "原弧")));
+        assert!(t.app.tool_hint(&t.ctx, false).contains(t.app.t("original arc", "原弧")));
         let radius = if reverse {
             for v in [0.3, 0.5, 2.2] {
                 assert!(!t.app.finish_tool_value(&t.ctx, "", &[v]));
@@ -8327,10 +8347,10 @@ fn tape_axis_protractor_holds_in_plane_and_keeps_the_actual_endpoint() {
         t.click(-2., 1.5);
         assert!(
             t.app
-                .tool_hint(false)
+                .tool_hint(&t.ctx, false)
                 .contains(if exact { "88.5°" } else { "90.0°" }),
             "{}",
-            t.app.tool_hint(false)
+            t.app.tool_hint(&t.ctx, false)
         );
         assert_eq!(before, t.saved_scene());
     }
@@ -9065,9 +9085,9 @@ fn protractor_measures_without_writing_and_flip_uses_the_drawn_plane() {
     t.click(1., 0.);
     t.click(0., 1.);
     assert!(
-        t.app.tool_hint(false).contains("90.0°"),
+        t.app.tool_hint(&t.ctx, false).contains("90.0°"),
         "{}",
-        t.app.tool_hint(false)
+        t.app.tool_hint(&t.ctx, false)
     );
     assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
     t.key(Key::Space);
@@ -10513,7 +10533,7 @@ fn native_aids_selection_hint_counts_guides_dimensions_and_labels_without_a_mesh
     t.click(0.25, 1.);
     for (chinese, expected) in [(true, "1 个辅助对象"), (false, "1 guide")] {
         t.app.chinese = chinese;
-        let hint = t.app.tool_hint(false);
+        let hint = t.app.tool_hint(&t.ctx, false);
         assert!(hint.contains(expected) && hint.contains('M'), "{hint}");
     }
     let note = t.text_block(0);
@@ -10525,15 +10545,15 @@ fn native_aids_selection_hint_counts_guides_dimensions_and_labels_without_a_mesh
         (false, "1 guide · 1 dimension · 1 label"),
     ] {
         t.app.chinese = chinese;
-        let hint = t.app.tool_hint(true);
+        let hint = t.app.tool_hint(&t.ctx, true);
         assert!(hint.contains(expected), "{hint}");
     }
     t.key(Key::M);
-    assert!(!t.app.tool_hint(false).contains("Press M to move"));
+    assert!(!t.app.tool_hint(&t.ctx, false).contains("Press M to move"));
     t.key(Key::Escape);
     t.key(Key::Space);
     t.click(-0.1, -0.1);
-    assert!(!t.app.tool_hint(false).contains("1 guide"));
+    assert!(!t.app.tool_hint(&t.ctx, false).contains("1 guide"));
     assert_eq!(t.saved_scene(), before);
 }
 
@@ -14106,7 +14126,7 @@ fn mixed_selection_text_distinguishes_whole_placements_and_local_geometry() {
         let mut t = mixed_closed_selection(component, true, x);
         for (chinese, expected) in [(true, zh), (false, en)] {
             t.app.chinese = chinese;
-            let hint = t.app.tool_hint(false);
+            let hint = t.app.tool_hint(&t.ctx, false);
             assert!(hint.contains(expected), "{hint}");
         }
     }
@@ -15886,12 +15906,12 @@ fn starter_pair() -> InputTest {
         assert!(t.app.error.is_none() && std::time::Instant::now() < deadline, "{:?}", t.app.error);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(t.app.tool_hint(false).contains("base center"));
+    assert!(t.app.tool_hint(&t.ctx, false).contains("base center"));
     t.click(0., 0.);
     t.step(vec![]);
     t.library_click("Bench", 0);
     t.app.chinese = true;
-    assert!(t.app.tool_hint(false).contains("底面中心"));
+    assert!(t.app.tool_hint(&t.ctx, false).contains("底面中心"));
     t.app.chinese = false;
     t.click(4., 0.);
     t.step(vec![]);
@@ -16942,22 +16962,21 @@ fn tree_drop_tab_respects_parent_and_shift_tab_returns_one_level() {
 
 fn tree_frame(t: &mut InputTest, events: Vec<Input>, modifiers: Modifiers) -> egui::FullOutput {
     t.time += 0.06;
-    let out = t.ctx.run(
-        egui::RawInput {
-            events,
-            modifiers,
-            time: Some(t.time),
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1520., 1250.),
-            )),
-            ..Default::default()
-        },
-        |ctx| {
-            t.app.keyboard(ctx);
-            t.app.inspector(ctx);
-        },
-    );
+    let mut input = egui::RawInput {
+        events,
+        modifiers,
+        time: Some(t.time),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1520., 1250.),
+        )),
+        ..Default::default()
+    };
+    eframe::App::raw_input_hook(&mut t.app, &t.ctx, &mut input);
+    let out = t.ctx.run(input, |ctx| {
+        t.app.keyboard(ctx);
+        t.app.inspector(ctx);
+    });
     t.wait_for_model();
     out
 }
@@ -18167,7 +18186,7 @@ fn outliner_hidden_mixed_move_cannot_silently_move_the_visible_subset() {
         assert!(!t.app.can_apply_move_fields());
         for (zh, fragment) in [(false, "hidden"), (true, "隐藏")] {
             t.app.chinese = zh;
-            assert!(t.app.tool_hint(false).contains(fragment));
+            assert!(t.app.tool_hint(&t.ctx, false).contains(fragment));
         }
     }
 }
@@ -24079,12 +24098,12 @@ fn native_clipboard_open_project_curves_share_only_the_imported_family() {
         assert!(t.app.paste_pending);
         for chinese in [true, false] {
             t.app.chinese = chinese;
-            assert!(t.app.tool_hint(false).contains(t.app.t("Click to place", "单击放置")));
+            assert!(t.app.tool_hint(&t.ctx, false).contains(t.app.t("Click to place", "单击放置")));
         }
         t.key(Key::Escape);
         assert!(!t.app.paste_pending);
         assert_eq!(t.app.edit_path, path);
-        assert!(t.app.tool_hint(false).contains("Select geometry"));
+        assert!(t.app.tool_hint(&t.ctx, false).contains("Select geometry"));
         assert_eq!(t.saved_scene(), initial);
         t.clipboard_key(Key::V);
         t.hover([0., 2., 0.]);
@@ -24120,10 +24139,10 @@ fn native_clipboard_open_project_curves_share_only_the_imported_family() {
         };
         assert!(t.app.error.is_none(), "{:?}", t.app.error);
         check(&t.saved_scene(), 1);
-        assert!(t.app.tool_hint(false).contains("3x"));
+        assert!(t.app.tool_hint(&t.ctx, false).contains("3x"));
         t.enter("2x");
         check(&t.saved_scene(), 2);
-        assert!(t.app.tool_hint(false).contains("3/"));
+        assert!(t.app.tool_hint(&t.ctx, false).contains("3/"));
         t.enter("3x");
         let three = t.saved_scene();
         check(&three, 3);
@@ -25848,7 +25867,7 @@ fn move_rotation_grip_uses_the_closed_child_in_the_open_parent() {
         let mut expected = t.edges();
         t.key(Key::M);
         t.hover([2.5, 0.5, 0.]);
-        assert!(t.app.tool_hint(false).contains(t.app.t("rotate it", "加号")));
+        assert!(t.app.tool_hint(&t.ctx, false).contains(t.app.t("rotate it", "加号")));
         t.click(2.8, 0.5);
         assert!(
             matches!(&t.app.gesture, Gesture::Rotate { center, arm: Some(_), .. }
@@ -33391,7 +33410,7 @@ fn t_defaults_to_guides_and_ctrl_cycles_to_measure_without_writing() {
         }
     ));
     let label = t.app.units.length(1.25_f32.sqrt());
-    assert!(t.app.tool_hint(false).contains(&label));
+    assert!(t.app.tool_hint(&t.ctx, false).contains(&label));
     t.app.change_tape_mode();
     assert!(t.app.tape_mode == TapeMode::Lines);
     t.key(Key::Escape);
@@ -34224,7 +34243,7 @@ fn native_terrain_live_values_and_top_view_keep_the_active_brush() {
     assert!(t.app.value_label().unwrap().1.is_empty());
     assert_eq!(t.saved_scene(), flat);
     assert!(matches!(t.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainLift(_))));
-    assert!(t.app.tool_hint(false).contains("Orbit"));
+    assert!(t.app.tool_hint(&t.ctx, false).contains("Orbit"));
     t.view(crate::viewport::CubeFace::Front);
     t.hover([1.5, 1., 0.6]);
     assert_eq!(t.app.value_label(), Some(("Rise", len(&t, 0.6))));
@@ -34259,15 +34278,15 @@ fn native_terrain_stamp_retries_invalid_footprint_and_ground_without_losing_slop
     for point in [[3.4, 0.55, 2.], [0.5, 3.3, 1.5]] {
         t.process_input(t.pointer_events(point, Modifiers::NONE));
         assert!(t.app.error.is_none());
-        assert!(t.app.tool_hint(false).contains("horizontal face"));
+        assert!(t.app.tool_hint(&t.ctx, false).contains("horizontal face"));
         assert_eq!(t.app.sculpt_value(), Some(slope.clone()));
     }
     let face = [2., 2., 3.];
     t.point(face);
-    assert!(t.app.tool_hint(false).contains("ground"));
+    assert!(t.app.tool_hint(&t.ctx, false).contains("ground"));
     t.process_input(t.pointer_events(face, Modifiers::NONE));
     assert!(t.app.error.is_none());
-    assert!(t.app.tool_hint(false).contains("outside the footprint"));
+    assert!(t.app.tool_hint(&t.ctx, false).contains("outside the footprint"));
     assert_eq!(t.app.sculpt_value(), Some(slope));
     assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
     assert_eq!(t.saved_scene(), original);
@@ -36108,7 +36127,7 @@ fn line_reference_crosses_panes_and_clears_when_switching_tools() {
         t.app.chinese = chinese;
         assert!(
             t.app
-                .tool_hint(false)
+                .tool_hint(&t.ctx, false)
                 .contains(if chinese { "平行" } else { "Parallel" })
         );
     }
@@ -36123,7 +36142,7 @@ fn line_reference_crosses_panes_and_clears_when_switching_tools() {
     assert!((p[1] - 1.).abs() < 1e-5 && p[2].abs() < 1e-5, "{p:?}");
     assert_eq!(main, t.app.viewport.slot());
     t.key(Key::ArrowDown);
-    assert!(t.app.tool_hint(false).contains("Perpendicular"));
+    assert!(t.app.tool_hint(&t.ctx, false).contains("Perpendicular"));
     t.key(Key::Space);
     assert!(t.app.line_locks.direction().is_none());
     t.key(Key::L);
@@ -36320,7 +36339,7 @@ fn line_magnet_alt_cycles_preserve_points_and_use_hovered_edges() {
             assert_eq!(t.app.line_inference, [Off, Relative, All][i]);
             for chinese in [false, true] {
                 t.app.chinese = chinese;
-                assert!(t.app.tool_hint(false).contains("Alt"));
+                assert!(t.app.tool_hint(&t.ctx, false).contains("Alt"));
             }
         }
         t.hover([-3., 0., 0.]);
@@ -48367,7 +48386,7 @@ fn mixed_move_copy_annotations_preview_toggle_cancel_and_bound_edge_move() {
         assert_eq!(captions(&mut t), [1, 2]);
         for chinese in [false, true] {
             t.app.chinese = chinese;
-            let hint = t.app.tool_hint(false);
+            let hint = t.app.tool_hint(&t.ctx, false);
             assert!(hint.contains(t.app.t("Dimensions and labels stay in place.", "尺寸和引线文字留在原位。")), "{hint}");
         }
         assert_eq!(t.saved_scene(), before);

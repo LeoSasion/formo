@@ -6,7 +6,7 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
-| 试用 Windows x64 离线桌面版 | [下载 0.1.1 Alpha](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.1-alpha) · [首次使用](standalone-quickstart.txt) · [支持范围、已知限制与反馈](standalone-release.txt) |
+| 试用 Windows x64 离线桌面版 | [下载 0.1.2 Alpha](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.2-alpha) · [首次使用](standalone-quickstart.txt) · [支持范围、已知限制与反馈](standalone-release.txt) |
 | 从源码启动独立桌面 | [无需 Python 的构建](../CONTRIBUTING.md#独立桌面构建) · [四面墙示例](rust-standalone.md#启动并复测) · [核对本地安装包](rust-standalone.md#独立候选包复核) |
 | 从命令行建模 | [创建并检查一堵墙](../README.md#运行第一个模型) · [模型示例](../examples/README.md) |
 | 使用服务模式或 Web | [配置文档服务](../CONTRIBUTING.md#文档服务环境) · [构建客户端](../rust/formo_workbench/README.md) |

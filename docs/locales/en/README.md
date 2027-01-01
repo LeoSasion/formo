@@ -39,7 +39,7 @@ The CLI accepts a [documented subset of FM files](../../formo-api.md#用原生-r
 
 ### Standalone Windows desktop preview
 
-1. Download the Windows x64 application ZIP and its `-SHA256SUMS.txt` file from the [FORMO 0.1.1 Alpha prerelease](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.1-alpha). This build is unsigned.
+1. Download the Windows x64 application ZIP and its `-SHA256SUMS.txt` file from the [FORMO 0.1.2 Alpha prerelease](https://github.com/LeoSasion/formo/releases/tag/formo-0.1.2-alpha). This build is unsigned.
 2. Run `Get-FileHash -Algorithm SHA256` in PowerShell with the ZIP path and compare the digest with the line for that file.
 3. Use copies of your projects. Review the [release scope and limits](../../standalone-release.txt) before editing.
 

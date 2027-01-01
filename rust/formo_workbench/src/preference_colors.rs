@@ -112,7 +112,7 @@ impl Workbench {
             }
             if selected {
                 painter.rect_filled(
-                    Rect::from_min_size(rect.left_bottom() - vec2(0., 2.5), vec2(slot, 2.5)),
+                    Rect::from_min_size(rect.min, vec2(slot, 3.)),
                     0,
                     colors.marker,
                 );
@@ -232,8 +232,9 @@ impl Workbench {
         response = response
             .labelled_by(caption)
             .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        // The lower part of the hit area holds the scale, outside the 38 pt control row.
         let track =
-            Rect::from_center_size(rect.center() - vec2(0., 9.), vec2(rect.width() - 20., 6.));
+            Rect::from_center_size(rect.center_top() + vec2(0., 19.), vec2(rect.width() - 20., 6.));
         let x = |t: f32| egui::lerp(track.x_range(), t);
         let before = *kelvin;
         if response.double_clicked() {
@@ -321,7 +322,9 @@ impl Workbench {
         inactive.weak_bg_fill = colors.field;
         inactive.bg_stroke = Stroke::new(1.0_f32, colors.line);
         ui.spacing_mut().interact_size = vec2(number_width, 34.);
-        ui.add(
+        let center = pos2(ui.next_widget_position().x + number_width * 0.5, track.center().y);
+        ui.put(
+            Rect::from_center_size(center, ui.spacing().interact_size),
             egui::DragValue::new(kelvin)
                 .speed(50.)
                 .range(TEMPERATURE_RANGE)

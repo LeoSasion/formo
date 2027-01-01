@@ -39,8 +39,7 @@ const TOOL_ICON_SIDE: f32 = 40.0;
 const TOOL_TEXTURE_SIDE: f32 = TOOL_ICON_SIDE * 24.0 / 20.0;
 pub(crate) const SIDEBAR_TAB_ICON: f32 = 22.0;
 pub(crate) const SIDEBAR_TAB_LARGE_ICON: f32 = 26.0;
-const MODEL_TAB_START_INSET: f32 = 6.0;
-const MODEL_TAB_END_INSET: f32 = 3.0;
+const MODEL_TAB_PADDING: f32 = 9.0;
 const SIDEBAR_TAB_LABEL_GAP: f32 = 8.0;
 pub(crate) const COMPACT_WIDTH: f32 = 1450.0;
 pub(crate) const WINDOW_BUTTON_SIZE: Vec2 = Vec2::new(41.0, 42.0);
@@ -158,16 +157,14 @@ pub(crate) fn model_tabs(
         // Share the remaining space between the menu and all four tabs.
         // Shrink the menu before tightening the icon-to-label gap.
         let spare = available - contents.iter().sum::<f32>();
-        let padding = MODEL_TAB_START_INSET + SIDEBAR_TAB_LABEL_GAP + MODEL_TAB_END_INSET;
+        let padding = MODEL_TAB_PADDING + SIDEBAR_TAB_LABEL_GAP;
         let menu = (spare - 4.0 * padding).clamp(32.0, options_width);
-        let per_tab = ((spare - menu) / 4.0).floor();
+        let per_tab = (spare - menu) / 4.0;
         if per_tab >= 6.0 {
-            let (inset, gap) = if per_tab >= padding {
-                (MODEL_TAB_START_INSET, SIDEBAR_TAB_LABEL_GAP)
-            } else {
-                let inset = (per_tab / 3.0).floor();
-                (inset, per_tab - 2.0 * inset)
-            };
+            // Center each icon and its label as a pair. Reserve the larger
+            // of the two font widths so selecting a tab never shifts its icon.
+            let gap = (per_tab * 0.45).min(SIDEBAR_TAB_LABEL_GAP);
+            let inset = (per_tab - gap) * 0.5;
             minimums = contents;
             options_width = menu;
             caption = SidebarTabCaption::Beside { inset, gap };
@@ -305,6 +302,9 @@ fn workbench_style(visuals: egui::Visuals, colors: &palette::Palette) -> egui::S
     controls::apply_visuals(&mut style.visuals, colors);
     style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     style.spacing.interact_size.y = 28.0;
+    // Make overflow discoverable before the pointer enters a menu or panel.
+    // Floating handles do not change the column widths as rows appear.
+    style.spacing.scroll.dormant_handle_opacity = 0.35;
     style.text_styles.insert(
         egui::TextStyle::Body,
         egui::FontId::new(15.0, FontFamily::Proportional),
@@ -404,10 +404,15 @@ impl Icons {
             "zoom_window",
             "select",
             "line",
+            "freehand",
             "rectangle",
+            "rotated_rect",
             "circle",
             "polygon",
             "arc3",
+            "arc",
+            "center_arc",
+            "pie",
             "pushpull",
             "move",
             "rotate",
@@ -420,8 +425,12 @@ impl Icons {
             "solid_intersect",
             "solid_split",
             "offset",
+            "fillet",
             "tape",
+            "protractor",
+            "axes",
             "guide_point",
+            "guide_circle",
             "orbit",
             "pan",
             #[cfg(not(target_arch = "wasm32"))]
@@ -855,7 +864,7 @@ pub(crate) fn menu_style(style: &mut egui::Style) {
     style.spacing.menu_margin = egui::Margin::same(12);
     style.spacing.interact_size.y = MENU_ROW_HEIGHT;
     style.spacing.item_spacing = Vec2::new(10.0, MENU_ROW_GAP);
-    style.spacing.button_padding = Vec2::new(14.0, 4.0);
+    style.spacing.button_padding = Vec2::new(SELECTION_LABEL_INSET, 4.0);
     let line = style.visuals.widgets.noninteractive.bg_stroke.color;
     style.visuals.selection.stroke = Stroke::new(1.0_f32, style.visuals.text_color());
     for widget in [
@@ -904,6 +913,15 @@ pub(crate) fn combo_option<T: PartialEq>(
     response
 }
 
+/// Section labels and the commands below share the same left edge.
+pub(crate) fn menu_heading(ui: &mut egui::Ui, label: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(SELECTION_LABEL_INSET);
+        ui.label(egui::RichText::new(label).font(medium(16.)).color(colors(ui).muted));
+    });
+    ui.add_space(4.);
+}
+
 pub(crate) fn menu_list_height(max_height: f32) -> f32 {
     let pitch = MENU_ROW_HEIGHT + MENU_ROW_GAP;
     menu_rows_height(((max_height + MENU_ROW_GAP) / pitch).floor().max(1.) as usize)
@@ -943,17 +961,41 @@ pub(crate) fn menu_row(
 ) -> egui::Response {
     let background = ui.painter().add(egui::Shape::Noop);
     let padding = ui.spacing().button_padding;
+    let gap = ui.spacing().icon_spacing;
     ui.spacing_mut().button_padding.x = SELECTION_LABEL_INSET;
+    let mut binding = shortcut;
+    if !shortcut.is_empty() {
+        ui.spacing_mut().icon_spacing = gap.max(8.0);
+        // egui truncates only the first text, leaving the right column unconstrained.
+        let room = ui.available_width() - 2. * (SELECTION_LABEL_INSET + ui.spacing().icon_spacing);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let width = |text: &str| {
+            ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x
+        };
+        let mut space = room - width(shortcut);
+        if let Some((primary, _)) = shortcut.split_once(" / ")
+            && width(label) > space
+        {
+            binding = primary;
+            space = room - width(primary);
+        }
+        // Avoid measuring ordinary commands again. Reserve enough text for
+        // the start of a long command before displaying an unusually wide chord.
+        if space < 64. && width(label) > space {
+            binding = "";
+        }
+    }
     let response = ui.add_enabled(
         enabled,
         egui::Button::new(label)
-            .shortcut_text(shortcut)
+            .shortcut_text(binding)
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
             .truncate()
             .min_size(Vec2::new(ui.available_width(), MENU_ROW_HEIGHT)),
     );
     ui.spacing_mut().button_padding = padding;
+    ui.spacing_mut().icon_spacing = gap;
     ui.painter().set(
         background,
         list_row_background(&response, selected),
@@ -966,6 +1008,16 @@ pub(crate) fn menu_row(
             label,
         )
     });
+    if binding != shortcut || (!shortcut.is_empty()
+        && response.intrinsic_size.is_some_and(|size| size.x > response.rect.width() + 0.5))
+    {
+        let hint = format!("{label}\n{shortcut}");
+        return if response.enabled() {
+            response.on_hover_text(hint)
+        } else {
+            response.on_disabled_hover_text(hint)
+        };
+    }
     response
 }
 
@@ -1097,7 +1149,25 @@ fn tool_caption(
     }
     // Keep a half-point allowance for the final pixel rounding at fractional scales.
     font.size = (font.size * (available - 0.5) / caption.size().x).min(16.25);
+    if font.size < 14. && label.contains(' ') {
+        // Long custom tools can use two lines below the original icon.
+        font.size = 14.;
+        let mut job = egui::text::LayoutJob::simple(label.to_owned(), font, color, available);
+        job.halign = egui::Align::Center;
+        job.wrap.max_rows = 2;
+        return ui.painter().layout_job(job);
+    }
     layout(font)
+}
+
+pub(crate) fn reveal_on_focus(ui: &egui::Ui, response: &egui::Response) {
+    if response.gained_focus() {
+        // The clip extends past the visible list to allow for strokes.
+        let target = response.rect.expand(ui.visuals().clip_rect_margin);
+        if !ui.clip_rect().contains_rect(target) {
+            ui.scroll_to_rect(target, None);
+        }
+    }
 }
 
 pub(crate) fn paint_sidebar_tool(
@@ -1109,9 +1179,7 @@ pub(crate) fn paint_sidebar_tool(
     label: Option<(&str, egui::FontId)>,
 ) {
     paint_control(ui, response, response.rect, selected);
-    if response.gained_focus() && !ui.clip_rect().contains_rect(response.rect) {
-        response.scroll_to_me(None);
-    }
+    reveal_on_focus(ui, response);
     let center = response.rect.center();
     // Use the same icon baseline even when an individual caption needs a smaller size.
     let icon_center = if label.is_some() {
@@ -1120,6 +1188,12 @@ pub(crate) fn paint_sidebar_tool(
         center
     };
     if let Some(icon) = icons.rail_image(icon) {
+        // add_enabled only dims the button itself. Its artwork is painted here.
+        let icon = if ui.is_enabled() && !response.enabled() {
+            icon.tint(ui.visuals().disable(icons.ink))
+        } else {
+            icon
+        };
         icon.paint_at(
             ui,
             egui::Rect::from_center_size(icon_center, Vec2::splat(TOOL_TEXTURE_SIDE)),
@@ -1130,7 +1204,7 @@ pub(crate) fn paint_sidebar_tool(
         let caption = tool_caption(ui, label, font, color);
         let anchor = center + Vec2::Y * ((TOOL_TEXTURE_SIDE + 6.0) / 2.0);
         ui.painter()
-            .galley(anchor - caption.size() * 0.5, caption, color);
+            .galley(anchor - caption.rect.center().to_vec2(), caption, color);
     }
 }
 
@@ -1203,6 +1277,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabled_rail_icons_match_other_disabled_controls_with_or_without_labels() {
+        let ctx = Context::default();
+        let icons = Icons::new(&ctx);
+        let line = icons.rail["line"].1.id();
+        for labels in [true, false] {
+            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for enabled in [true, false] {
+                        let r = ui.add_enabled(
+                            enabled,
+                            egui::Button::new("").min_size(Vec2::splat(108.)),
+                        );
+                        let label = labels.then(|| ("Line", egui::FontId::proportional(16.)));
+                        paint_sidebar_tool(ui, &r, false, &icons, "line", label);
+                    }
+                });
+            });
+            let tints: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(rect) if s.shape.texture_id() == line => Some(rect.fill),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(tints, [icons.ink, ctx.style().visuals.disable(icons.ink)]);
+        }
+    }
+
+    #[test]
     fn tool_rail_masks_follow_physical_pixels_without_resizing_shared_icons() {
         let ctx = Context::default();
         let mut icons = Icons::new(&ctx);
@@ -1254,6 +1358,34 @@ mod tests {
                 assert_eq!(families[&document_bold_family()][0], "Inter Bold");
             });
         });
+    }
+
+    #[test]
+    fn custom_tool_names_fit_at_readable_size_without_moving_the_icon() {
+        let ctx = Context::default();
+        setup(&ctx);
+        for scale in [0.875, 1.0, 1.125] {
+            ctx.set_pixels_per_point(scale);
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for name in [
+                        "Rotated Rectangle",
+                        "Change Axes",
+                        "Bevel & Fillet",
+                        "调整绘图轴",
+                    ] {
+                        let caption = tool_caption(ui, name, egui::FontId::proportional(18.0), INK);
+                        let size = caption.job.sections[0].format.font_id.size;
+                        assert!(size >= 14.0 && !caption.elided, "{name}: {size}");
+                        assert!(
+                            caption.size().x <= 80. && caption.size().y <= 38.,
+                            "{name}: {:?}",
+                            caption.size()
+                        );
+                    }
+                });
+            });
+        }
     }
 
     #[test]
@@ -1512,6 +1644,9 @@ mod tests {
             (1920.0, 1.125, 402.0),
         ] {
             ctx.set_pixels_per_point(scale);
+            // Apply the zoom before supplying the actual panel bounds. egui
+            // otherwise rescales the previous frame's default 10000-point screen.
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
             let width = inspector_width(window / scale);
             assert_eq!(width, expected);
             for labels in [english, chinese] {
@@ -1521,17 +1656,23 @@ mod tests {
                     let mut previous = None;
                     for active in 0..4 {
                         let mut slots = [egui::Rect::NOTHING; 4];
-                        let frame = ctx.run(egui::RawInput::default(), |ctx| {
-                            egui::CentralPanel::default().show(ctx, |ui| {
-                                ui.set_width(width);
+                        let mut inset = 0.;
+                        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 120.));
+                        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                        let frame = ctx.run(input, |ctx| {
+                            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
                                 let (strip, tabs, options, caption) =
                                     model_tabs(ui, show.then_some(labels));
                                 assert_eq!(caption != SidebarTabCaption::Hidden, show);
+                                assert!((strip.width() - width).abs() < 1., "{strip:?} vs {width}");
                                 assert_eq!(strip.height(), VIEW_STRIP_HEIGHT);
                                 assert_eq!(options.top(), strip.top());
                                 assert_eq!(options.right(), strip.right());
                                 assert!(options.width() >= 32.0);
                                 assert!((tabs[3].right() - options.left()).abs() < 0.01);
+                                if let SidebarTabCaption::Beside { inset: pad, .. } = caption {
+                                    inset = pad;
+                                }
                                 slots = tabs;
                                 for (index, rect) in tabs.into_iter().enumerate() {
                                     assert_eq!(rect.top(), strip.top());
@@ -1562,6 +1703,8 @@ mod tests {
                                 let end = text.pos.x + text.galley.size().x;
                                 assert!(text.pos.x >= slot.left() + SIDEBAR_TAB_ICON + 2.0);
                                 assert!(end <= slot.right(), "{label} ends at {end} in {slot:?}");
+                                let trailing = slot.right() - end;
+                                assert!((trailing - inset).abs() < 4., "{label}: {inset} vs {trailing}");
                             }
                         }
                     }

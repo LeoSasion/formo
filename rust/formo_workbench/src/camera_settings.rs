@@ -1,4 +1,4 @@
-use eframe::egui::{self, RichText, Ui, Vec2};
+use eframe::egui::{self, RichText, Ui};
 
 use super::{
     Tool, Workbench,
@@ -170,8 +170,7 @@ impl Workbench {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close |= ui
                             .add(
-                                egui::Button::new(t("Close", "关闭"))
-                                    .min_size(Vec2::new(82.0, 36.0)),
+                                chrome::dialog_primary(t("Close", "关闭")),
                             )
                             .clicked();
                     });
@@ -180,9 +179,7 @@ impl Workbench {
         super::inspector::settings_body(ui, "camera_settings", |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.label(
-                RichText::new(t("Lens and frame", "镜头与画幅"))
-                    .size(22.0)
-                    .strong(),
+                RichText::new(t("Lens and frame", "镜头与画幅")).font(chrome::medium(22.)),
             );
             ui.add_space(3.0);
             projection(ui, &mut pose, chinese);

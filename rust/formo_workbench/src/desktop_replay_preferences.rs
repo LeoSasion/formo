@@ -83,10 +83,34 @@ fn wheel_steps(raw: &mut RawInput, steps: i32) {
     }
 }
 
+// Enter the inspector before scrolling it, then let the newly visible rows
+// lay out for one frame before reading the next click target.
+fn reveal_layer_control(
+    ctx: &Context,
+    raw: &mut RawInput,
+    control: &str,
+    space_below: f32,
+    wheel: bool,
+) -> Result<(), String> {
+    let screen = ctx.content_rect();
+    let target = screen.bottom() - space_below;
+    let x = screen.right() - crate::chrome::inspector_width(screen.width()) * 0.5;
+    raw.events.push(Event::PointerMoved(egui::pos2(x, target)));
+    if wheel {
+        let pos = ctx
+            .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(control)))
+            .ok_or(control)?;
+        if pos.y > target {
+            wheel_steps(raw, ((target - pos.y) / 7.).floor() as i32);
+        }
+    }
+    Ok(())
+}
+
 // Inspector scroll survives a project switch. Leave the header accessible to
 // the next suite, using the same pointer and wheel path as a user.
-fn scroll_layers_to_top(ctx: &Context, raw: &mut RawInput) -> Result<(), String> {
-    click(ctx, raw, 0, "qa-hatch-type")?;
+fn scroll_layers_to_top(ctx: &Context, raw: &mut RawInput, anchor: &str) -> Result<(), String> {
+    click(ctx, raw, 0, anchor)?;
     wheel_steps(raw, (ctx.content_rect().height() / 7.).ceil() as i32);
     Ok(())
 }
@@ -356,7 +380,7 @@ impl Replay {
             42..=44 => self.pointer(raw, [2., 1., 0.], button(n - 42))?,
             45..=47 => self.pointer(raw, [1.015, 0., 0.], button(n - 45))?,
             48 => {
-                let hint = self.app.tool_hint(false);
+                let hint = self.app.tool_hint(ctx, false);
                 check(
                     hint.contains("original arc") || hint.contains("原弧"),
                     "explain that the original arc stays",
@@ -2224,6 +2248,9 @@ impl Replay {
         n: u16,
     ) -> Result<(), String> {
         // Preselect inside the face, then drag from a corner along an edge.
+        if n == 12 {
+            self.screenshot(ctx, "move-base-xyz.png");
+        }
         match n {
             9 | 10 => self.pointer(raw, [0., 0., 0.], (n == 10).then_some(true)),
             11 => self.pointer(raw, [0., 1., 0.], None),
@@ -5562,7 +5589,7 @@ impl Replay {
                 )?;
             }
             38 => {
-                let hint = self.app.tool_hint(false);
+                let hint = self.app.tool_hint(ctx, false);
                 check(
                     self.app.alternate_mode
                         && (hint.contains("Pick a destination or type a distance. Dimensions and labels stay in place.")
@@ -8554,6 +8581,11 @@ impl Replay {
         n: u16,
     ) -> Result<(), String> {
         let file = "line-color.fm";
+        // A wide LIN name used to push both color actions past the panel edge.
+        let route = self.app.t(
+            "North atrium fire protection water supply centre line",
+            "教学楼屋顶至南入口楼梯间的消防给水干管中心线",
+        );
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let label = if self.app.chinese {
             "线型颜色"
@@ -8566,12 +8598,13 @@ impl Replay {
             5 => self.app.replay_recipe(
                 ctx,
                 json!({"version":1,"action":"apply","unit":"mm","steps":[
-                    {"op":"define_lin","name":"Route","pieces":[4.,-1.,0.,-1.]},
-                    {"op":"set_layer_lin","name":"Layer 0","lin":"Route"},
-                    {"op":"set_layer_lin","name":"Grid","lin":"Route"}
+                    {"op":"define_lin","name":route,"pieces":[4.,-1.,0.,-1.]},
+                    {"op":"set_layer_lin","name":"Layer 0","lin":route},
+                    {"op":"set_layer_lin","name":"Grid","lin":route}
                 ]}),
             )?,
-            6 | 10 | 32 => {}
+            6 => self.screenshot(ctx, "line-color-picker.png"),
+            10 | 32 => {}
             7..=9 => click(ctx, raw, n - 7, &format!("qa-swatch-{label}"))?,
             11..=13 => click(ctx, raw, n - 11, "qa-color-hex")?,
             14 => key(raw, Key::A, ctrl),
@@ -8604,10 +8637,11 @@ impl Replay {
                 } else {
                     serde_json::Value::Null
                 };
+                let key = format!("lin:{route}");
                 check(
-                    scene["layers"][0]["linetype"] == "lin:Route"
-                        && scene["layers"][1]["linetype"] == "lin:Route"
-                        && scene["line_types"]["Route"]["color"] == expected
+                    scene["layers"][0]["linetype"] == key
+                        && scene["layers"][1]["linetype"] == key
+                        && scene["line_types"][route]["color"] == expected
                         && data["igz_format"] == if fixed { 29 } else { 28 }
                         && self.app.viewport.modeling_aids().model_linetypes == (n != 27),
                     &format!("line color {n} {} {}", scene["line_types"], scene["layers"]),
@@ -10144,6 +10178,12 @@ impl Replay {
             57..=59 => self.layer_hatch_cycle(ctx, raw, n - 55, source)?,
             60..=62 => click(ctx, raw, n - 60, "qa-layer-row-Header")?,
             _ => unreachable!(),
+        }
+        // Reveal the size editor while keeping the Header layer in reach after reopening.
+        if matches!(n, 4 | 5) {
+            reveal_layer_control(ctx, raw, "brick-edit", 120., n == 5)?;
+        } else if n == 87 {
+            scroll_layers_to_top(ctx, raw, "brick-edit")?;
         }
         Ok(())
     }
@@ -12730,6 +12770,12 @@ impl Replay {
             57 => self.layer_hatch_cycle(ctx, raw, 33, file)?,
             _ => {}
         }
+        // Four layer rows can push the picker below the status bar.
+        if matches!(n, 33 | 34) {
+            reveal_layer_control(ctx, raw, "qa-line-type", 215., n == 34)?;
+        } else if n == 49 {
+            scroll_layers_to_top(ctx, raw, "qa-line-type")?;
+        }
         Ok(())
     }
 
@@ -13113,7 +13159,7 @@ impl Replay {
             _ => unreachable!(),
         }
         if n == 40 {
-            scroll_layers_to_top(ctx, raw)?;
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
         }
         Ok(())
     }
@@ -13194,6 +13240,9 @@ impl Replay {
             }
             _ => unreachable!(),
         }
+        if n == 68 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
+        }
         Ok(())
     }
 
@@ -13269,6 +13318,9 @@ impl Replay {
                 self.screenshot(ctx, format!("brick-mixed-{n}.png"));
             }
             _ => unreachable!(),
+        }
+        if n == 84 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
         }
         Ok(true)
     }
@@ -13392,6 +13444,9 @@ impl Replay {
             }
             _ => unreachable!(),
         }
+        if n == 111 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
+        }
         Ok(())
     }
 
@@ -13444,6 +13499,9 @@ impl Replay {
                 self.screenshot(ctx, format!("brick-bonds-{n}.png"));
             }
             _ => unreachable!(),
+        }
+        if n == 98 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
         }
         Ok(())
     }
@@ -13530,6 +13588,9 @@ impl Replay {
             }
             _ => unreachable!(),
         }
+        if n == 52 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
+        }
         Ok(())
     }
 
@@ -13609,6 +13670,9 @@ impl Replay {
             }
             _ => unreachable!(),
         }
+        if n == 118 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
+        }
         Ok(())
     }
 
@@ -13662,6 +13726,13 @@ impl Replay {
                 self.screenshot(ctx, format!("wall-brick-{n}.png"));
             }
             _=>unreachable!()
+        }
+        // Only the brick workflows share this setup. Other consumers of
+        // layer_hatch_cycle need the upper controls to stay where they are.
+        if matches!(n, 4 | 5) {
+            self.reveal_hatch_fields(ctx, raw, n)?;
+        } else if n == 55 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
         }
         Ok(())
     }
@@ -13767,8 +13838,9 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        if n == 96 {
-            scroll_layers_to_top(ctx, raw)?;
+        // Keep the edit button visible through the reopen at step 99.
+        if n == 113 {
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
         }
         Ok(())
     }
@@ -13913,23 +13985,14 @@ impl Replay {
         raw: &mut RawInput,
         n: u16,
     ) -> Result<(), String> {
-        // Reveal angle and scale initially, and the offset row after reopening.
-        // Move first so the wheel reaches the inspector, not the viewport.
-        if matches!(n, 5 | 6 | 154 | 155) {
-            let picker = ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-hatch-type")))
-                .ok_or("missing hatch selector")?;
-            let target = ctx.content_rect().bottom() - if n >= 154 { 300. } else { 215. };
-            if picker.y > target {
-                raw.events.push(Event::PointerMoved(egui::pos2(picker.x, target)));
-                if matches!(n, 6 | 155) {
-                    wheel_steps(raw, ((target - picker.y) / 7.).floor() as i32);
-                }
-            }
+        if matches!(n, 4 | 5 | 153 | 154) {
+            let space = if n >= 153 { 300. } else { 215. };
+            reveal_layer_control(ctx, raw, "qa-hatch-type", space, matches!(n, 5 | 154))?;
         }
         // The print row can put the second swatch below the inspector clip.
         // Wheel over the hatch picker before looking up visible swatches.
         if n == 172 {
-            scroll_layers_to_top(ctx, raw)?;
+            scroll_layers_to_top(ctx, raw, "qa-hatch-type")?;
         } else if matches!(n, 58 | 96 | 118) {
             click(ctx, raw, 0, "qa-hatch-type")?;
             wheel_steps(raw, if n == 96 { 24 } else { -32 });
@@ -19135,7 +19198,7 @@ impl Replay {
                     (_, true) => "2 个面 · 1 个组件实例",
                     (_, false) => "2 faces · 1 component instance",
                 };
-                check(self.app.tool_hint(false).contains(summary), "mixed selection labels")?;
+                check(self.app.tool_hint(ctx, false).contains(summary), "mixed selection labels")?;
                 if n != 68 {
                     key(raw, if n == 13 { Key::M } else { Key::Q }, plain);
                 }
@@ -24155,7 +24218,15 @@ impl Replay {
                 if n < 48 { n - 21 } else { n - 48 },
                 &format!("qa-tree-row-{}", parent()?),
             )?,
-            24 | 51 => key(raw, Key::Enter, Modifiers::NONE),
+            24 => key(raw, Key::Enter, Modifiers::NONE),
+            51 => {
+                // After reopening, double-click the same row, then move into
+                // the viewport before the frame containing mouse-up is drawn.
+                let row = format!("qa-tree-row-{}", parent()?);
+                click(ctx, raw, 1, &row)?;
+                click(ctx, raw, 2, &row)?;
+                raw.events.push(Event::PointerMoved(ctx.content_rect().center()));
+            }
             25 | 52 => {
                 check_fold(false)?;
                 check(self.app.edit_path.len() == 1, "editing group")?;
@@ -25952,7 +26023,7 @@ impl Replay {
                 key(raw, Key::V, ctrl);
             }
             19 => {
-                let hint = self.app.tool_hint(false);
+                let hint = self.app.tool_hint(ctx, false);
                 check(
                     hint.contains("Click to place") || hint.contains("单击放置"),
                     "paste guidance in group",
@@ -28253,7 +28324,7 @@ impl Replay {
             65..=67 => self.pointer(raw, [2., 0.16, 0.], button(n - 65))?,
             68..=70 => self.pointer(raw, [-2., 1.5, 0.], button(n - 68))?,
             71 => check(
-                self.app.tool_hint(false).contains("90.0°") && !self.app.dirty,
+                self.app.tool_hint(ctx, false).contains("90.0°") && !self.app.dirty,
                 "protractor reads 90 degrees without writing",
             )?,
             72 => key(raw, Key::Space, Modifiers::NONE),

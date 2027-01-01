@@ -750,14 +750,28 @@ impl Workbench {
         let response = self.command_dropdown(ui, "four_views", self.t("View layout", "视口布局"),
             width, self.session.is_some() && !self.busy);
         chrome::menu(&response).show(|ui| {
-            ui.label(
-                RichText::new(self.t("View layout", "视口布局"))
-                    .size(17.0)
-                    .strong(),
-            );
-            ui.add_space(7.0);
+            let gap = 12.;
+            let cell_width = if ViewLayout::Four.supported() {
+                // Leave the same inset on both sides of the longest localised choice.
+                let text_width = ViewLayout::ALL.iter().map(|layout| {
+                    ui.painter().layout_no_wrap(
+                        layout.label(self).to_owned(),
+                        egui::FontId::proportional(16.),
+                        chrome::colors(ui).ink,
+                    ).size().x
+                }).fold(0., f32::max);
+                let width = (text_width.ceil() + 68.).max(144.);
+                ui.set_width(width * 2. + gap);
+                width
+            } else {
+                // The web client has a single column of three layouts.
+                ui.set_width(304.);
+                ui.available_width()
+            };
+            chrome::menu_heading(ui, self.t("View layout", "视口布局"));
+            ui.add_space(6.);
             egui::Grid::new("view_layouts")
-                .spacing(Vec2::new(8.0, 4.0))
+                .spacing(Vec2::new(gap, 8.))
                 .show(ui, |ui| {
                     for row in 0..4 {
                         for index in [row, row + 4] {
@@ -769,7 +783,7 @@ impl Workbench {
                                 continue;
                             };
                             let (rect, response) =
-                                ui.allocate_exact_size(Vec2::new(131.0, 38.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::new(cell_width, 44.), Sense::click());
                             let title = choice.label(self);
                             response.widget_info(|| {
                                 egui::WidgetInfo::selected(
@@ -784,12 +798,12 @@ impl Workbench {
                             } else if response.hovered() {
                                 ui.painter().rect_filled(rect, 0.0, chrome::colors(ui).line);
                             }
-                            layout_icon(ui, Pos2::new(rect.left() + 22.0, rect.center().y), choice);
+                            layout_icon(ui, Pos2::new(rect.left() + 27.5, rect.center().y), choice);
                             ui.painter().text(
-                                Pos2::new(rect.left() + 46.0, rect.center().y),
+                                Pos2::new(rect.left() + 52., rect.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 title,
-                                egui::FontId::proportional(14.0),
+                                egui::FontId::proportional(16.),
                                 chrome::colors(ui).ink,
                             );
                             if response.clicked() {
@@ -804,18 +818,10 @@ impl Workbench {
                         ui.end_row();
                     }
                 });
+            ui.add_space(8.);
             ui.separator();
-            if ui
-                .add_enabled(
-                    self.enabled(Action::ExpandView, ui.ctx()),
-                    egui::Button::new(Action::ExpandView.label(self)),
-                )
-                .on_hover_text(self.shortcuts.label(Action::ExpandView, ui.ctx()))
-                .clicked()
-            {
-                self.run(ui.ctx(), Action::ExpandView);
-                ui.close();
-            }
+            ui.add_space(6.);
+            self.menu_item(ui, Action::ExpandView);
         });
     }
 
@@ -1266,6 +1272,23 @@ impl Workbench {
         cursor
     }
 
+    // Several temporary tools keep Select active in the toolbar. Escape must
+    // cancel their placement even when the primary button is still down.
+    pub(super) fn placement_tool(&self) -> Option<ViewportTool<'static>> {
+        if let Some(tool) = self.annotation_viewport_tool()
+            .or_else(|| self.north.viewport_tool())
+            .or_else(|| self.reference_image.viewport_tool())
+        {
+            Some(tool)
+        } else if self.paste_pending {
+            Some(self.paste_reference().map_or(ViewportTool::Select, ViewportTool::Paste))
+        } else if self.component_placement_active() || self.solid_text_placement() {
+            Some(ViewportTool::GuidePoint)
+        } else {
+            None
+        }
+    }
+
     fn render_model_pane(
         &mut self,
         ui: &mut Ui,
@@ -1307,16 +1330,8 @@ impl Workbench {
             ViewportTool::FollowMe
         } else if self.tool == Tool::Bevel {
             self.bevel.viewport_tool()
-        } else if let Some(tool) = self.annotation_viewport_tool() {
+        } else if let Some(tool) = self.placement_tool() {
             tool
-        } else if let Some(tool) = self.north.viewport_tool() {
-            tool
-        } else if let Some(tool) = self.reference_image.viewport_tool() {
-            tool
-        } else if self.paste_pending {
-            self.paste_reference().map_or(ViewportTool::Select, ViewportTool::Paste)
-        } else if self.component_placement_active() || self.solid_text_placement() {
-            ViewportTool::GuidePoint
         } else {
             Self::view_tool(
                 self.tool,

@@ -5423,6 +5423,7 @@ impl App for Replay {
             self.step_screenshots.extend(raw.events.iter().cloned());
         }
         let result = self.drive(ctx, raw);
+        self.app.raw_input_hook(ctx, raw);
         if self.stage == 0 {
             ui_states::hold_file_hover(raw, self.clipboard_phase);
         }
